@@ -1,0 +1,14 @@
+config_version=5
+
+[application]
+config/name="Actuator live control acceptance"
+run/main_scene="res://GuiAuthor.tscn"
+
+[physics]
+3d/physics_engine="MuJoCo"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+
+[editor_plugins]
+enabled=PackedStringArray("res://addons/mujoco_editor/plugin.cfg")

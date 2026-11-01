@@ -66,6 +66,9 @@ void MjPhysicsServer3D::_bind_methods(){
  ClassDB::bind_method(D_METHOD("scene_state","space","object"),&MjPhysicsServer3D::scene_state);
  ClassDB::bind_method(D_METHOD("scene_geometry","space","object"),&MjPhysicsServer3D::scene_geometry);
  ClassDB::bind_method(D_METHOD("scene_set_control","space","object","joint","target"),&MjPhysicsServer3D::scene_set_control);
+#ifdef GMJ_ACTUATOR_PARITY
+ ClassDB::bind_method(D_METHOD("scene_test_actuator_parity","space","action","payload"),&MjPhysicsServer3D::scene_test_actuator_parity);
+#endif
 }
 bool MjPhysicsServer3D::scene_pause(const RID &r,bool value){auto*s=space(r);if(!s||flushing)return false;if(s->authoring){if(!value&&(s->dirty||s->design_blocked||!s->model))return false;s->paused=value;return true;}if(!rebuild(*s))return false;if(s->paused!=value)s->accumulator=0;s->paused=value;return true;}
 RID MjPhysicsServer3D::scene_insert(MjSpace &s,mjSpec *spec,const String &label,const Transform3D &pose,bool whole_model,const Dictionary &initial){

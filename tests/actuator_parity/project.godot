@@ -1,0 +1,14 @@
+config_version=5
+
+[application]
+config/name="Actuator native marker parity"
+
+[editor_plugins]
+enabled=PackedStringArray("res://addons/mujoco_editor/plugin.cfg")
+
+[physics]
+3d/physics_engine="MuJoCo"
+3d/run_on_separate_thread=false
+
+[rendering]
+renderer/rendering_method="gl_compatibility"

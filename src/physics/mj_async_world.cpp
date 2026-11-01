@@ -1,6 +1,9 @@
 #include "mj_dictionary_compat.h"
 #include "mj_physics_server.h"
 #include "mj_assets.h"
+#ifdef GMJ_ACTUATOR_PARITY
+#include "../../tests/actuator_parity/bridge.h"
+#endif
 #include <godot_cpp/classes/project_settings.hpp>
 #include <atomic>
 #include <thread>
@@ -119,6 +122,9 @@ bool MjPhysicsServer3D::scene_reset_author_body(const RID&r,const RID&id){auto*s
 bool MjPhysicsServer3D::scene_author_views_ready(const RID&r){auto*s=space(r);if(!s||!s->authoring||s->dirty||!s->model)return false;s->design_blocked=false;s->compile_status="ready";return true;}
 void MjPhysicsServer3D::scene_close_authoring(const RID&r){
  auto*s=space(r);if(!s||!s->authoring)return;s->paused=true;s->candidate.reset();
+#ifdef GMJ_ACTUATOR_PARITY
+ gmj_actuator_parity_revoke(*s);
+#endif
  for(auto&entry:s->imported)handles.free(entry.second->rid);
  s->imported.clear();s->committed_bodies.clear();s->committed_shapes.clear();s->committed_areas.clear();s->imported_query_owners.clear();s->geom_owners.clear();s->query_sdf_fields.clear();
  s->born_state.clear();s->checkpoint.clear();s->prepared_owners.clear();

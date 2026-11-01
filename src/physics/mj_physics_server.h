@@ -35,6 +35,9 @@ struct GmjBenchmarkTimer {
 #endif
 struct MjAsyncCandidate;
 struct MjViewerState;
+#ifdef GMJ_ACTUATOR_PARITY
+struct GmjActuatorLease;
+#endif
 class MjPhysicsServer3D;
 class MjDirectBodyState;
 class MjDirectSpaceState;
@@ -108,6 +111,9 @@ struct MjArea {
  Callable body_callback, area_callback; std::set<MjAreaPair> reported;
 };
 struct MjSpace {
+#ifdef GMJ_ACTUATOR_PARITY
+ std::shared_ptr<GmjActuatorLease> actuator_parity;
+#endif
  std::shared_ptr<MjViewerState> viewer;
  double viewer_speed=1.0;
  bool authoring=false, preparing_source=false, design_blocked=false, author_initializing=true;
@@ -153,6 +159,9 @@ class MjPhysicsServer3D : public PhysicsServer3DExtension {
 protected:
  static void _bind_methods();
 public:
+#ifdef GMJ_ACTUATOR_PARITY
+ Dictionary scene_test_actuator_parity(const RID &space, const String &action, const Dictionary &payload);
+#endif
  mutable RID query_space_rid;
  std::vector<std::thread> async_threads;
  bool scene_enable_authoring(const RID &space, const String &xml);
@@ -220,7 +229,11 @@ public:
  std::map<int64_t,Dictionary> heightfield_results;
  std::map<uint64_t,int64_t> heightfield_revisions;
  void remember_initial_state(MjSpace &space);
- struct WorldCommand {int64_t request;RID space;String command;int count;};
+ struct WorldCommand {int64_t request;RID space;String command;int count;
+#ifdef GMJ_ACTUATOR_PARITY
+  int64_t actuator_parity_token=0;
+#endif
+ };
  std::deque<WorldCommand> world_commands;
  std::map<int64_t,Dictionary> world_command_results;
  struct ControlCommit {int64_t request, expected_revision; RID space, object; Dictionary snapshot;

@@ -12,7 +12,10 @@ shutil.copytree(sys.argv[1], sys.argv[2], dirs_exist_ok=True,
 PYCOPY
 cp -a "$ROOT/addons" "$OUT/project/"
 cp -a "$ROOT/examples/g1_passive/models/". "$OUT/project/models/"
+# The canonical saved scene references its own qualified Mesh resources.
+cp -a "$ROOT/examples/g1_passive/mujoco_models/". "$OUT/project/mujoco_models/"
 cp "$ROOT/examples/g1_passive/G1.tscn" "$ROOT/examples/g1_passive/g1_collision_previews.res" "$OUT/project/"
+cp "$ROOT/examples/g1_passive/project.godot" "$OUT/project/project.godot"
 if [[ "${REBUILD:-0}" == 1 ]]; then
  python3 - "$ROOT/assets/robots/unitree_g1/g1_29dof_mode_18" <<'PYHASH'
 import hashlib,json,pathlib,sys
@@ -30,8 +33,4 @@ timeout --kill-after=5 150 bash "$ROOT/scripts/import_headless.sh" "$OUT/project
 if [[ "${REBUILD:-0}" == 1 ]]; then
  timeout --kill-after=5 180 "$GODOT_BIN" --headless --path "$OUT/project" --script res://prepare_g1.gd > "$OUT/prepare.log" 2>&1
 fi
-python3 - "$OUT/project/project.godot" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);p.write_text(p.read_text().replace('res://Main.tscn','res://G1.tscn').replace('MuJoCo 动态形状示例','MuJoCo 无控 G1 示例'))
-PY
 echo "G1 project: $OUT/project (run GODOT_BIN --path this-directory)"
