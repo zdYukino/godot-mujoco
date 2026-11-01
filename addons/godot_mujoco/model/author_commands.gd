@@ -4,6 +4,7 @@ const Xml = preload("author_xml.gd")
 const Author = preload("author_resource.gd")
 const Appearance = preload("geom_appearance.gd")
 const Collision = preload("collision_settings.gd")
+const ActuatorFields = preload("actuator_fields.gd")
 
 static func kind_of(element: Dictionary, parent_tag := "") -> String:
 	var kind := Xml.entity_kind(element)
@@ -13,8 +14,9 @@ static func kind_of(element: Dictionary, parent_tag := "") -> String:
 
 static func references(element: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
+	if element.tag in ["rgba", "scale"]: return result # Visual colors/scales are not object references.
 	var attrs: Dictionary = element.get("attrs", {})
-	var types := {"actuator":"actuator", "body":"body", "body1":"body", "body2":"body", "targetbody":"body", "joint":"joint", "joint1":"joint", "joint2":"joint", "jointinparent":"joint", "geom":"geom", "geom1":"geom", "geom2":"geom", "site":"site", "site1":"site", "site2":"site", "sidesite":"site", "refsite":"site", "cranksite":"site", "slidersite":"site", "tendon":"tendon", "tendon1":"tendon", "tendon2":"tendon"}
+	var types := {"actuator":"actuator", "body":"body", "body1":"body", "body2":"body", "target":"body", "targetbody":"body", "camera":"camera", "joint":"joint", "joint1":"joint", "joint2":"joint", "jointinparent":"joint", "geom":"geom", "geom1":"geom", "geom2":"geom", "site":"site", "site1":"site", "site2":"site", "sidesite":"site", "refsite":"site", "cranksite":"site", "slidersite":"site", "tendon":"tendon", "tendon1":"tendon", "tendon2":"tendon"}
 	for key in attrs:
 		var kind: String = types.get(key, "")
 		if key in ["objname", "name1", "name2"]: kind = attrs.get("objtype", "")
@@ -85,7 +87,10 @@ static func rewrite(tree: Dictionary, replacements: Dictionary) -> void:
 
 static func world_pose(design: Resource, identity: String) -> Transform3D:
 	var item: Dictionary = design.entity(identity)
-	if item.is_empty(): return Transform3D.IDENTITY
+	if item.is_empty():
+		var frame := Xml.find(design.tree, identity)
+		if frame.get("tag") == "frame": return world_pose(design, str(Xml.parent(design.tree, identity).get("id", ""))) * design.source_pose(frame.attrs)
+		return Transform3D.IDENTITY
 	return world_pose(design, item.parent_id) * item.transform
 
 static func execute(design: Resource, command: Dictionary) -> Dictionary:
@@ -106,10 +111,12 @@ static func _apply(design: Resource, command: Dictionary) -> Dictionary:
 	var operation: String = command.get("op", "")
 	var identity: String = command.get("id", "")
 	var element := Xml.find(design.tree, identity)
+	if operation in ["add_actuator", "update_actuator", "delete_actuator", "actuator"]:
+		return _actuator(design, command)
 	if operation.begins_with("add_"):
 		var kind := operation.trim_prefix("add_")
 		var owner := Xml.section(design.tree, "worldbody", true) if identity.is_empty() else element
-		if owner.get("tag") not in ["worldbody", "body"]: return {"error":"Select a body or the model root as parent"}
+		if owner.get("tag") not in ["worldbody", "body", "frame"]: return {"error":"Select a body or the model root as parent"}
 		if kind not in ["body", "geom", "joint"]: return {"error":"Unknown author node type"}
 		if kind == "joint" and owner.tag != "body": return {"error":"A joint must belong to a body"}
 		var attrs := {"name":unique_name(design.tree, kind, command.get("name", kind))}
@@ -136,12 +143,6 @@ static func _apply(design: Resource, command: Dictionary) -> Dictionary:
 		"appearance":
 			var error := Appearance.apply(design, element, command.get("field", ""), command.get("value"))
 			if not error.is_empty(): return {"error":error}
-		"actuator":
-			var actuator := Xml.find(design.tree, command.get("actuator_id", ""))
-			if actuator.is_empty() or Xml.parent(design.tree, actuator.id).get("tag") != "actuator": return {"error":"Unknown actuator"}
-			for key in command.get("values", {}):
-				var value: Variant = command.values[key]
-				actuator.attrs[key] = Xml.numeric_text(value) if value is Array or value is Vector3 else str(value)
 		"inertia_mode":
 			if Xml.entity_kind(element) != "body": return {"error":"Inertia belongs to a body"}
 			if command.get("value") == "automatic":
@@ -197,7 +198,9 @@ static func _apply(design: Resource, command: Dictionary) -> Dictionary:
 				var impacts: Array = []
 				for item in dependents: impacts.append({"id":item.id, "type":item.tag, "name":item.attrs.get("name", item.tag)})
 				return {"error":"", "confirmation_required":true, "impacts":impacts}
-			for dependent in dependents: remove(design.tree, dependent.id)
+			for dependent in dependents:
+				design.initial_controls.erase(dependent.id)
+				remove(design.tree, dependent.id)
 			if operation == "delete":
 				for item in Xml.walk(element):
 					design.initial_pose.erase(item.get("id", ""))
@@ -274,7 +277,7 @@ static func _apply(design: Resource, command: Dictionary) -> Dictionary:
 		"reparent":
 			var target_id: String = command.get("parent_id", "")
 			var target := Xml.section(design.tree, "worldbody", true) if target_id.is_empty() else Xml.find(design.tree, target_id)
-			if target.get("tag") not in ["body", "worldbody"]: return {"error":"Author nodes must belong to a body or world"}
+			if target.get("tag") not in ["body", "worldbody", "frame"]: return {"error":"Author nodes must belong to a body or world"}
 			if Xml.entity_kind(element) == "joint" and target.tag != "body": return {"error":"A joint must belong to a body"}
 			if not Xml.find(element, target_id).is_empty(): return {"error":"Cannot move a body inside its own subtree"}
 			var visible: Dictionary = design.entity(identity)
@@ -333,4 +336,47 @@ static func _apply(design: Resource, command: Dictionary) -> Dictionary:
 			result.affected = [identity]
 		_:
 			return {"error":"Unknown author command: " + operation}
+	return result
+
+static func _actuator(design: Resource, command: Dictionary) -> Dictionary:
+	var operation: String = command.get("op", "")
+	var identity: String = command.get("actuator_id", command.get("id", ""))
+	var record := Xml.find(design.tree, identity)
+	var result := {"error":"", "affected":[], "omitted":[]}
+	if operation == "add_actuator":
+		var kind: String = command.get("type", "motor")
+		if kind not in ActuatorFields.TYPES: return {"error":"Choose motor, position or velocity"}
+		var target: Dictionary = design.entity(str(command.get("joint_id", "")))
+		if target.get("kind") != "joint" or target.attrs.get("type", "hinge") not in ["hinge", "slide"]: return {"error":"Choose a hinge or slide joint in this model"}
+		var label: String = str(command.get("name", "")).strip_edges()
+		if label.is_empty(): label = unique_name(design.tree, "actuator", str(target.name) + "_" + kind)
+		if names(design.tree).has("actuator:" + label): return {"error":"That actuator name is already used"}
+		record = {"tag":kind, "id":Xml.uuid(), "attrs":{"name":label, "joint":target.name, "gear":"1"}, "children":[]}
+		Xml.section(design.tree, "actuator", true).children.append(record)
+	elif record.is_empty() or Xml.parent(design.tree, identity).get("tag") != "actuator":
+		return {"error":"Unknown actuator source identity"}
+	if operation == "delete_actuator":
+		var dependents := dependent_objects(design.tree, names(record, "actuator"))
+		if not dependents.is_empty() and not command.get("confirmed", false):
+			var impacts: Array = []
+			for item in dependents: impacts.append({"id":item.id, "type":item.tag, "name":item.attrs.get("name", item.tag)})
+			return {"error":"", "confirmation_required":true, "impacts":impacts}
+		for dependent in dependents:
+			design.initial_controls.erase(dependent.id); remove(design.tree, dependent.id)
+		design.initial_controls.erase(record.id); remove(design.tree, record.id)
+		result.affected = [record.id]
+		return result
+	var update := command.duplicate(true)
+	if operation == "actuator": update.legacy = true
+	if command.has("name"):
+		var label := str(command.name).strip_edges()
+		if label.is_empty(): return {"error":"Actuator names cannot be empty"}
+		var previous: String = record.attrs.get("name", "")
+		if label != previous and names(design.tree).has("actuator:" + label): return {"error":"That actuator name is already used"}
+		rewrite(design.tree, {"actuator:" + previous:label})
+		record.attrs.name = label
+	var error := ActuatorFields.apply(design, record, update)
+	if not error.is_empty(): return {"error":error}
+	result.selected = record.id
+	result.affected = [record.id]
 	return result

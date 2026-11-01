@@ -180,6 +180,7 @@ add_library(godot_mujoco SHARED
     src/register_types.cpp
     src/mj_world.cpp
     src/mj_editor_document.cpp
+    src/mj_actuator_projection.cpp
     src/physics/mj_coordinates.cpp
     src/physics/mj_scene.cpp
     src/physics/mj_runtime_model.cpp

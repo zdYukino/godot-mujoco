@@ -26,7 +26,9 @@ func run() -> void:
 	world.name="SdfTerrainWorld"
 	var options := Native.options(session.world_settings)
 	if not options.error.is_empty(): printerr(options.error); quit(1); return
-	world.world_design=preload("res://addons/godot_mujoco/model/author_resource.gd").from_xml("<mujoco><compiler angle='radian'/>"+options.xml+"<worldbody/></mujoco>").design
+	var source=preload("res://addons/godot_mujoco/model/author_resource.gd").from_xml("<mujoco><compiler angle='radian'/>"+options.xml+"<worldbody/></mujoco>")
+	var source_error: String=world.configure_author_document(source.design,false)
+	if not source_error.is_empty(): printerr(source_error); quit(1); return
 	world.add_child(scene)
 	var overlays:=Node3D.new(); overlays.name="CollisionPreview"; overlays.visible=false; scene.add_child(overlays)
 	for mesh in session.meshes():
@@ -54,7 +56,9 @@ func run() -> void:
 		var material:=StandardMaterial3D.new(); material.albedo_color=Color(.95,.65,.12); visual.material_override=material; ball.add_child(visual); scene.add_child(ball)
 	session.own_scene(scene,world)
 	var scene_root:=preload("res://addons/godot_mujoco/model/scene_builder.gd").with_runtime_ui(world,"SdfTerrainWorld")
-	preload("res://addons/godot_mujoco/model/scene_builder.gd").attach_extension(scene_root,scene_root.get_node("RuntimeViewer"),scene_root.get_node("GodotExtras"),NodePath("Map/DisplayControls"))
+	var provider_paths: Array[NodePath]=[NodePath("Map/DisplayControls")]
+	scene_root.get_node("RuntimeViewer").extension_providers=provider_paths
+	scene_root.get_node("GodotExtras").extension_providers=provider_paths
 	var packed:=PackedScene.new()
 	if packed.pack(scene_root)!=OK or ResourceSaver.save(packed,"res://Main.tscn")!=OK: push_error("Failed to save terrain example"); scene_root.free(); session.close(); quit(1); return
 	var report:=FileAccess.open("res://assets/sdf_manifest.json",FileAccess.WRITE); report.store_string(JSON.stringify({"chunks":manifest,"package":packaged.path,"default_collision":"sdf","octree_maxdepth":6},"\t")); report.close()

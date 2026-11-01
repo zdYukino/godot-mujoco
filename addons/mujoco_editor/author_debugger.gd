@@ -2,10 +2,14 @@
 extends EditorDebuggerPlugin
 const Trace = preload("res://addons/godot_mujoco/model/author_trace.gd")
 const Layout = preload("res://addons/godot_mujoco/model/world_layout.gd")
+const ActuatorLive = preload("res://addons/godot_mujoco/model/actuator_live_protocol.gd")
 var plugin: EditorPlugin
 var worlds := {}
 var sessions: Array[int] = []
 signal instances_changed
+signal actuator_result(result: Dictionary)
+var actuator_requests := {}
+var actuator_serial := 0
 var tick := 0.0
 var epoch := 0
 var trace_send_seq := 0
@@ -19,6 +23,8 @@ func _setup_session(session_id: int) -> void:
 	session.stopped.connect(stopped.bind(session_id))
 
 func stopped(session_id: int) -> void:
+	for request in actuator_requests.keys():
+		if actuator_requests[request].session == session_id: actuator_requests.erase(request)
 	for key in worlds.keys():
 		if worlds[key].session == session_id: worlds.erase(key)
 	instances_changed.emit()
@@ -64,6 +70,15 @@ func _capture(message: String, data: Array, session_id: int) -> bool:
 		return true
 	if not worlds.has(key): return true
 	var info: Dictionary = worlds[key]
+	if message == "mujoco_author:actuator_result":
+		var normalized := ActuatorLive.normalize_result(value.get("result"))
+		if not normalized.error.is_empty(): return true
+		var result: Dictionary = normalized.value
+		var pending: Dictionary = actuator_requests.get(result.request, {})
+		if pending.is_empty() or pending.session != session_id or pending.world != info.id or pending.request.target != result.target or pending.request.actuator_id != result.actuator_id or pending.request.op != result.op: return true
+		actuator_requests.erase(result.request)
+		actuator_result.emit(result)
+		return true
 	if message == "mujoco_author:instances":
 		info.instances = value.get("instances", []).duplicate(true)
 		instances_changed.emit()
@@ -112,6 +127,7 @@ func apply_model(model: Node, _result: Dictionary) -> void:
 	if world: synchronize(world)
 
 func models_valid(world: Node) -> bool:
+	if world.get("canonical_authoring"): return plugin != null and plugin.author_model_ready(world)
 	for node in Layout.nodes(world):
 		if not node.has_method("author_definition") or not node.design: continue
 		if not plugin or not plugin.author_model_ready(node): return false
@@ -138,6 +154,11 @@ func synchronize(world: Node) -> void:
 		send(info, "patch", {"layout":layout})
 
 func poll(delta: float) -> void:
+	for request in actuator_requests.keys():
+		var pending: Dictionary = actuator_requests[request]
+		if Time.get_ticks_msec() - int(pending.sent_at) > 3000:
+			actuator_requests.erase(request)
+			actuator_result.emit(ActuatorLive.rejected(pending.request, "Runtime control reply timed out"))
 	tick += delta
 	if tick < .05: return
 	tick = 0
@@ -146,6 +167,7 @@ func poll(delta: float) -> void:
 		if world: synchronize(world)
 
 func shutdown() -> void:
+	actuator_requests.clear()
 	for info in worlds.values(): send(info, "disconnect", {})
 	for session_id in sessions:
 		var session := get_session(session_id)
@@ -177,3 +199,35 @@ func send_preset(target: String, operation: String, payload: Dictionary) -> bool
 		if item.id == value.id: item.pending = true
 	instances_changed.emit()
 	return true
+
+func actuator_targets(model: Node) -> Dictionary:
+	var result := {}
+	var world := model_world(model)
+	if not world or not is_instance_valid(model): return result
+	var targets := runtime_targets()
+	for key in targets:
+		var item: Dictionary = targets[key]
+		if editor_world(worlds[item.world]) == world and item.instance_id == model.design_instance_id: result[key] = item
+	return result
+
+func send_actuator(target: String, operation: String, actuator_id: String, control: Variant = null) -> int:
+	var targets := runtime_targets()
+	if actuator_requests.size() >= 256 or not targets.has(target): return 0
+	var item: Dictionary = targets[target]
+	var binding: Dictionary = item.get("actuator_binding", {})
+	if item.pending or not binding.get("ready", false) or not worlds.has(item.world): return 0
+	var info: Dictionary = worlds[item.world]
+	if not get_session(info.session).is_active(): return 0
+	var identity: Dictionary = binding.get("identity", {}).duplicate(true)
+	identity.key = target; identity.world = info.id; identity.instance = item.id
+	actuator_serial += 1
+	var request := {"schema":ActuatorLive.SCHEMA, "request":actuator_serial, "op":operation, "target":identity, "actuator_id":actuator_id}
+	if operation == "write": request.value = control
+	var normalized := ActuatorLive.normalize_request(request)
+	if not normalized.error.is_empty(): return 0
+	actuator_requests[actuator_serial] = {"session":info.session, "world":info.id, "request":normalized.value, "sent_at":Time.get_ticks_msec()}
+	send(info, "actuator", {"access":normalized.value})
+	return actuator_serial
+
+func retire_actuator_request(request: int) -> void:
+	actuator_requests.erase(request)

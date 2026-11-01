@@ -37,11 +37,14 @@ func _detach_ui(preserve: bool) -> void:
 	ui.runtime_world=null;ui.frame={};ui.catalog={};ui.details={}
 	if not preserve:ui.hide();ui.queue_free();ui=null
 func add_help(key: String,title: String,text: String) -> void:
-	_help[key]={"title":title,"text":text}
+	if _provider_bindings and not _provider_bindings.admit(key):return
+	_help[key]={"title":title,"text":text,"_provider":_provider_bindings.token() if _provider_bindings else 0}
 	if is_instance_valid(ui):ui.add_help(key,title,text)
 func remove_help(key: String) -> void:
 	_help.erase(key)
 	if is_instance_valid(ui):ui.remove_help(key)
+func _extension_role() -> String:return "help"
+func _extension_entries() -> Dictionary:return _help
 func _create_ui(preview: bool) -> bool:
 	if is_instance_valid(ui):return true
 	if not ui_scene:return _fail("Assign a UI PackedScene.")
@@ -368,6 +371,7 @@ func _load_preferences() -> void:
 	if _preference_allowed("output"):output_path=_config.get_value("view","output",output_path)
 	if _preference_allowed("display"):_display_restore_pending=true;call_deferred("_restore_display_preferences")
 func _restore_display_preferences() -> void:
+	if not _display_restore_pending:return
 	_preference_commands.clear()
 	if not restore_preferences or not _preferences_enabled or not _preference_allowed("display"):
 		_display_restore_pending=false;_display_restore_revision=-1;return
@@ -376,6 +380,7 @@ func _restore_display_preferences() -> void:
 	var settings: Dictionary=_config.get_value("display","settings",{})
 	for action_id in ["vis","rnd"]:
 		for flag in _session.catalog.get(action_id,[]):
+			if _authored_scene_preference(action_id, str(flag.get("name", ""))):continue
 			if flag.supported and int(flag.id)<settings.get(action_id,[]).size():_preference_commands.append({"action":action_id,"id":flag.id,"value":settings[action_id][flag.id]})
 	for group_name in settings.get("groups",{}):
 		for i in mini(6,settings.groups[group_name].size()):_preference_commands.append({"action":"group","name":group_name,"id":i,"value":settings.groups[group_name][i]})
@@ -384,7 +389,14 @@ func _restore_display_preferences() -> void:
 	if settings.has("bvh_depth"):_preference_commands.append({"action":"tree_depth","value":settings.bvh_depth})
 	for field in settings.get("visual",[]):
 		if field.name in ["global.fovy","global.orthographic","global.azimuth","global.elevation","stat.center","stat.extent","map.znear","map.zfar"]:continue
+		if _authored_scene_preference("visual", str(field.name)):continue
 		if not _session.catalog.get("visual",[]).filter(func(candidate):return candidate.name==field.name and candidate.get("supported",true)).is_empty():_preference_commands.append({"action":"visual","name":field.name,"values":field.values})
+
+func _authored_scene_preference(action_id: String, field: String) -> bool:
+	if not is_instance_valid(bound_world) or not bound_world.get("canonical_authoring"):return false
+	if action_id == "rnd":return field.to_lower() in ["shadow", "skybox", "haze", "fog", "reflection"]
+	if action_id != "visual":return false
+	return field.begins_with("headlight.") or field.begins_with("map.shadow") or field.begins_with("map.fog") or field in ["quality.shadowsize", "rgba.haze", "rgba.fog"]
 func save_view_preferences(immediate := false) -> void:
 	if Engine.is_editor_hint() or not _preferences_enabled or _config_path.is_empty() or not is_instance_valid(ui):return
 	if not immediate:_save_due=Time.get_ticks_msec()+1000;return
@@ -413,6 +425,8 @@ func _process_active() -> void:
 	if not restore_preferences or not _preferences_enabled or not _preference_allowed("display"):
 		_display_restore_pending=false;_preference_commands.clear()
 	elif _display_restore_pending and not _session.catalog.is_empty() and not _session.frame.is_empty():_restore_display_preferences()
+	if not _preference_commands.is_empty() and not _session.frame.is_empty() and int(_session.frame.revision) != _display_restore_revision:
+		_preference_commands.clear()
 	if not _preference_commands.is_empty() and not _session.frame.is_empty() and _requests.size()<24:
 		for unused in mini(8,_preference_commands.size()):
 			var command: Dictionary=_preference_commands.pop_front();var action_id := str(command.action);command.erase("action")

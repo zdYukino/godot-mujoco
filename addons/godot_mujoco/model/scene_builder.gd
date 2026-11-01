@@ -1,25 +1,36 @@
 @tool
 extends RefCounted
 const WorldScript = preload("runtime_world.gd")
-const InstanceScript = preload("model_instance.gd")
+const Author = preload("author_resource.gd")
+const Merge = preload("author_merge.gd")
 
 static func create(model: MjAuthorResource) -> Node3D:
 	var world := WorldScript.new()
 	world.name = "MuJoCoWorld"
-	world.world_design = model.fork()
-	var instance := InstanceScript.new()
-	instance.name = "Model"
-	instance.design = model
-	world.add_child(instance)
-	instance.owner = world
-	instance.author_scene = preload("author_scene.gd").new()
-	instance.author_scene.initialize(instance)
-	var error: String = instance.author_scene.drain_geometry()
-	if not error.is_empty(): world.last_error = error
+	# New scenes start with one document. The input remains a read-only source;
+	# the visible Model is a group view rather than another editable XML owner.
+	world.canonical_authoring = true
+	var empty := Author.from_xml("<mujoco><worldbody/></mujoco>")
+	var resolved := Merge.resolve(Merge.plan(empty.design, model, {"label":"Model"}))
+	world.last_error = str(resolved.get("error", ""))
+	if not world.last_error.is_empty(): return world
+	var document := Author.new()
+	world.last_error = document.restore_author(resolved.after)
+	if not world.last_error.is_empty(): return world
+	world.last_error = world.configure_author_document(document)
 	return world
 
 static func prepare_tree(root: Node) -> String:
-	if root is MjModelInstance and root.design:
+	if root is MjRuntimeWorld and root.canonical_authoring:
+		var error: String = await root.prepare_author_document()
+		if not error.is_empty(): return error
+	if root is MjModelInstance:
+		root.ensure_actuators()
+		for attempt in 4:
+			if root.actuator_projection_pending == 0: break
+			await Engine.get_main_loop().process_frame
+		if root.actuator_projection_pending != 0: return "Actuator projection retirement did not settle"
+	if root is MjModelInstance and root.design and not root.is_canonical_group():
 		var compiled := false
 		if root.design_instance_id.is_empty(): root.design_instance_id = Crypto.new().generate_random_bytes(16).hex_encode()
 		if root.design.validated_revision != root.design.revision or root.design.validated_context != root.compilation_signature():
@@ -30,7 +41,7 @@ static func prepare_tree(root: Node) -> String:
 			root.author_scene = preload("author_scene.gd").new()
 			root.author_scene.initialize(root)
 		if compiled:
-			root.author_scene.apply_compiled({"entities":root.design.cached_entities,"geometry":root.design.cached_geometry,"collision_geometry":root.design.collision_geometry,"collision_stats":root.design.collision_stats,"context":root.design.validated_context,"snapshot":root.design.compiled_snapshot})
+			root.author_scene.apply_compiled({"entities":root.design.cached_entities,"geometry":root.design.cached_geometry,"actuator_markers":root.design.cached_actuator_markers,"collision_geometry":root.design.collision_geometry,"collision_stats":root.design.collision_stats,"context":root.design.validated_context,"snapshot":root.design.compiled_snapshot})
 		var visual_error: String = root.author_scene.drain_geometry()
 		if not visual_error.is_empty(): return visual_error
 	for child in root.get_children():
@@ -70,12 +81,6 @@ static func attach_extras(parent: Node, target: Node) -> CanvasLayer:
 	parent.add_child(extras)
 	extras.owner=parent.owner if parent.owner else parent
 	return extras
-
-static func attach_extension(parent: Node, viewer: CanvasLayer, extras: CanvasLayer, provider_path: NodePath) -> Node:
-	var binding := preload("../viewer/extension_binding.gd").new()
-	binding.name="ExtensionBinding";binding.viewer=viewer;binding.extras=extras;binding.provider_path=provider_path
-	parent.add_child(binding);binding.owner=parent.owner if parent.owner else parent
-	return binding
 
 static func with_runtime_ui(world: Node3D, scene_name: String) -> Node3D:
 	var root := Node3D.new(); root.name=scene_name

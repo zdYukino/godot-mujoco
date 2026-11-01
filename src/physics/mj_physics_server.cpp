@@ -416,6 +416,7 @@ bool MjPhysicsServer3D::rebuild(MjSpace&s,const Dictionary&control_overrides,boo
  s.query_sdf_fields.clear();
  gmj_load_trace::mark("rebuild.old_delete_begin");if(s.data)mj_deleteData(s.data);if(s.model)mj_deleteModel(s.model);gmj_load_trace::mark("rebuild.old_delete_end");
  s.model=model;s.data=data;s.compiled_xml=compiled_xml;s.geom_owners=std::move(mapped);s.imported_query_owners=std::move(imported_query_owners);s.dirty=false;s.last_error="";++s.revision;
+ refresh_actuator_bindings(s);
  for(auto &entry:bodies)if(entry.second->space==s.rid)entry.second->contacts.clear();
  for(auto &entry:bodies){auto&b=*entry.second;if(b.space!=s.rid)continue;std::string name="b"+std::to_string(b.rid.get_id());b.mj_body=mj_name2id(model,mjOBJ_BODY,name.c_str());if(!validate_dynamics)write_body(b);}
  // Validated transactions commit exactly the data already checked above.
@@ -470,7 +471,8 @@ void MjPhysicsServer3D::_step(float dt){
  if(!active||dt<=0){for(auto&e:spaces){e.second->single_steps=0;complete_world_step(*e.second,"Physics integration inactive or invalid timestep");}return;}last_step=dt;
  // Each Godot fixed tick advances each active space exactly dt. Subdivide, don't
  // accumulate another autonomous clock (MjWorld owns entirely separate models).
- for(auto &entry:spaces){auto&s=*entry.second;if(s.skip_tick){s.skip_tick=false;continue;}if(!s.active)continue;if(s.paused&&s.single_steps==0){gmj_viewer_update_paused(s);continue;}
+ for(auto &entry:spaces){auto&s=*entry.second;if(s.skip_tick){s.skip_tick=false;continue;}if(!s.active)continue;if(s.paused&&s.single_steps==0){
+ gmj_viewer_update_paused(s);continue;}
  if(!rebuild(s)){s.single_steps=0;complete_world_step(s,s.last_error);continue;}
  const double saved_accumulator=s.accumulator;
  int steps;
@@ -519,7 +521,7 @@ void MjPhysicsServer3D::_step(float dt){
  if(driven){bool valid=validate_native_hinge_step(s);for(int w=0;w<mjNWARNING;++w)if(s.data->warning[w].number>backup->warning[w].number)valid=false;
   if(!valid){s.paused=true;s.last_error="Native Hinge drive post-step state rejected";drive_failed=true;ERR_PRINT(s.last_error);break;}}
  }
- if(drive_failed){mj_deleteData(s.data);s.data=backup.release();s.accumulator=saved_accumulator;
+ if(drive_failed){mj_deleteData(s.data);s.data=backup.release();s.accumulator=saved_accumulator;++s.state_generation;
   for(auto&old:saved_bodies){old.b->contacts.clear();old.b->callback_pending=old.callback;old.b->sync_pending=old.sync;old.b->environment_valid=old.valid;old.b->integration_step=old.step;old.b->integration_environment=old.env;}
   complete_world_step(s,s.last_error);continue;
  }

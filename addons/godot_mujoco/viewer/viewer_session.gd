@@ -57,6 +57,7 @@ var _last_view_state: Dictionary={}
 var _geometry_targets: Dictionary={}
 var _geometry_visibility: Dictionary={}
 var _diagnostics: Node3D
+var _actuator_drawer := preload("actuator_drawer.gd").new()
 var _godot_viewport: SubViewport
 var _godot_camera: Camera3D
 var _godot_layer: CanvasLayer
@@ -122,6 +123,7 @@ func detach_consumer(value: Node) -> void:
 	cancel_gesture(true)
 	_restore_geometry_visibility()
 	if is_instance_valid(_diagnostics): _diagnostics.hide()
+	_actuator_drawer.clear()
 	set_region(Rect2(Vector2.ZERO,source_viewport.get_visible_rect().size))
 	suspend_godot_presentation()
 
@@ -421,6 +423,7 @@ func prepare_frame() -> void:
 	var state: Dictionary=runtime_world.info()
 	var revision: int=int(state.get("revision",-1))
 	if not frame.is_empty() and revision>=0 and int(frame.revision)!=revision:
+		_actuator_drawer.clear()
 		_restore_geometry_visibility()
 		model_changing.emit()
 		if camera_control and frame.has("camera"):
@@ -466,6 +469,7 @@ func accept_frame(packet: Dictionary) -> void:
 	var revision: int=packet.revision
 	var changed: bool=not frame.is_empty() and int(frame.revision)!=revision
 	if changed:
+		_actuator_drawer.clear()
 		_restore_geometry_visibility()
 		model_changing.emit()
 		if camera_control and frame.has("camera"): _camera_to_restore=frame.camera.duplicate(true)
@@ -503,7 +507,10 @@ func accept_frame(packet: Dictionary) -> void:
 			applied_layout=layout_generation
 			apply_visibility()
 			if is_instance_valid(_diagnostics): _diagnostics.apply(packet,runtime_world)
+			_actuator_drawer.apply(packet, runtime_world)
 		if DisplayServer.get_name()=="headless": acknowledge_presented(revision,int(packet.frame_id),layout_generation)
+	else:
+		_actuator_drawer.clear()
 	frame_changed.emit(frame.duplicate(true))
 
 func _unprefixed(value: String) -> String:
@@ -585,6 +592,7 @@ func resume_godot_presentation() -> void:
 	if not _last_view_state.is_empty(): _apply_camera(_godot_camera,_last_view_state)
 
 func suspend_godot_presentation() -> void:
+	_actuator_drawer.clear()
 	if is_instance_valid(_godot_texture): _godot_texture.texture=null
 	if is_instance_valid(_godot_layer): _godot_layer.queue_free()
 	if is_instance_valid(_godot_viewport): _godot_viewport.queue_free()
@@ -654,6 +662,7 @@ func native_presented(number: int, revision: int, id: int, layout: int=-1) -> vo
 	acknowledge_presented(revision,id,layout)
 
 func begin_frame_retirement() -> void:
+	_actuator_drawer.clear()
 	if frames_retiring or not attached or not is_instance_valid(runtime_world) or frame.is_empty(): return
 	_retire_target={"space":runtime_world.space,"revision":int(frame.revision),"frame":int(frame.frame_id)}
 	frames_retiring=true;presented_layout=-1;presented_frame_id=0
@@ -670,6 +679,7 @@ func cancel_gesture(release_frames := false) -> void:
 	elif attached and not frame.is_empty(): send({"action":"cancel"})
 
 func release_display_frames() -> void:
+	_actuator_drawer.clear()
 	cancel_gesture(true)
 	frame={};known_revision=-1;presented_revision=-1;presented_frame_id=0;presented_layout=-1
 
@@ -722,6 +732,7 @@ func shutdown() -> void:
 	suspend_godot_presentation()
 	if is_instance_valid(_diagnostics): _diagnostics.queue_free()
 	_diagnostics=null
+	_actuator_drawer.clear()
 	for id in pending: PhysicsServer3D.call("scene_cancel_world_command",id)
 	pending.clear()
 	_request_origins.clear()

@@ -8,13 +8,17 @@ Array numbers(const mjtNum*p,int count){Array a;for(int i=0;i<count;++i)a.push_b
 Dictionary capture(const mjModel*m,const mjData*d){
  Dictionary out,joints,actuators;out["time"]=d->time;
  for(int j=0;j<m->njnt;++j){Dictionary v;int type=m->jnt_type[j];v["type"]=type;v["qpos"]=numbers(d->qpos+m->jnt_qposadr[j],type==mjJNT_FREE?7:type==mjJNT_BALL?4:1);v["qvel"]=numbers(d->qvel+m->jnt_dofadr[j],type==mjJNT_FREE?6:type==mjJNT_BALL?3:1);joints[String(mj_id2name(m,mjOBJ_JOINT,j))]=v;}
- for(int a=0;a<m->nu;++a){Dictionary v;v["type"]=m->actuator_dyntype[a];v["ctrl"]=d->ctrl[a];v["act"]=numbers(m->actuator_actnum[a]?d->act+m->actuator_actadr[a]:nullptr,m->actuator_actnum[a]);actuators[String(mj_id2name(m,mjOBJ_ACTUATOR,a))]=v;}
+ for(int a=0;a<m->nactuator;++a){const char*name=mj_id2name(m,mjOBJ_ACTUATOR,a);if(!name)continue;int c=m->actuator_ctrladr[a],nc=m->actuator_ctrlnum[a];if(c<0||nc<0||c+nc>m->nu)continue;Dictionary v;v["type"]=m->actuator_dyntype[a];v["ctrl"]=nc==1?Variant(d->ctrl[c]):Variant(numbers(d->ctrl+c,nc));v["act"]=numbers(m->actuator_actnum[a]?d->act+m->actuator_actadr[a]:nullptr,m->actuator_actnum[a]);actuators[String::utf8(name)]=v;}
  out["joints"]=joints;out["actuators"]=actuators;return out;
 }
 String restore(const Dictionary &snapshot,const mjModel*m,mjData*d){
  Dictionary joints=snapshot.get("joints",Dictionary()),actuators=snapshot.get("actuators",Dictionary());
  for(int j=0;j<m->njnt;++j){String name(mj_id2name(m,mjOBJ_JOINT,j));if(!joints.has(name))continue;Dictionary v=joints[name];if(int(v["type"])!=m->jnt_type[j])return "Checkpoint joint type changed: "+name;Array q=v["qpos"],vel=v["qvel"];for(int k=0;k<q.size();++k)d->qpos[m->jnt_qposadr[j]+k]=double(q[k]);for(int k=0;k<vel.size();++k)d->qvel[m->jnt_dofadr[j]+k]=double(vel[k]);}
- for(int a=0;a<m->nu;++a){String name(mj_id2name(m,mjOBJ_ACTUATOR,a));if(!actuators.has(name))continue;Dictionary v=actuators[name];Array act=v["act"];if(int(v["type"])!=m->actuator_dyntype[a]||act.size()!=m->actuator_actnum[a])return "Checkpoint actuator state changed: "+name;d->ctrl[a]=double(v["ctrl"]);for(int k=0;k<act.size();++k)d->act[m->actuator_actadr[a]+k]=double(act[k]);}
+ for(int a=0;a<m->nactuator;++a){const char*raw=mj_id2name(m,mjOBJ_ACTUATOR,a);if(!raw)continue;String name=String::utf8(raw);if(!actuators.has(name))continue;Dictionary v=actuators[name];Array act=v["act"];if(int(v["type"])!=m->actuator_dyntype[a]||act.size()!=m->actuator_actnum[a])return "Checkpoint actuator state changed: "+name;
+  int c=m->actuator_ctrladr[a],nc=m->actuator_ctrlnum[a];if(c<0||nc<0||c+nc>m->nu)return "Checkpoint actuator address changed: "+name;
+  Variant ctrl=v["ctrl"];if(nc==1&&(ctrl.get_type()==Variant::FLOAT||ctrl.get_type()==Variant::INT))d->ctrl[c]=double(ctrl);else{if(ctrl.get_type()!=Variant::ARRAY||Array(ctrl).size()!=nc)return "Checkpoint actuator input count changed: "+name;Array values=ctrl;for(int k=0;k<nc;++k)d->ctrl[c+k]=double(values[k]);}
+  for(int k=0;k<act.size();++k)d->act[m->actuator_actadr[a]+k]=double(act[k]);
+ }
  return {};
 }
 }
@@ -54,9 +58,9 @@ void MjPhysicsServer3D::process_world_commands(){
    if(error.is_empty()&&command=="reset")error=restore(s->checkpoint,s->model,candidate);
    candidate->time=command=="reset"?double(s->checkpoint["time"]):0.;
    if(command=="reset_initial"){
-    for(auto&entry:s->imported){auto&o=*entry.second;Dictionary initial=o.author_definition.get("initial",Dictionary());
+    for(auto&entry:s->imported){auto&o=*entry.second;if(o.canonical&&!o.document_owner)continue;Dictionary initial=o.committed_definition.get("initial",Dictionary());
      for(auto key:initial.keys()){String short_name=key;int j=mj_name2id(s->model,mjOBJ_JOINT,(o.prefix+short_name.utf8().get_data()).c_str());if(j<0)continue;Array values=initial[key];int count=s->model->jnt_type[j]==mjJNT_FREE?7:s->model->jnt_type[j]==mjJNT_BALL?4:1;if(values.size()!=count)continue;auto*p=candidate->qpos+s->model->jnt_qposadr[j];for(int k=0;k<count;k++)p[k]=double(values[k]);if(s->model->jnt_type[j]==mjJNT_FREE){Basis rotation=godot_to_mj(o.pose.basis);Vector3 position=rotation.xform(Vector3(p[0],p[1],p[2]))+godot_to_mj(o.pose.origin);Quaternion q=rotation.get_rotation_quaternion()*Quaternion(p[4],p[5],p[6],p[3]);for(int k=0;k<3;k++)p[k]=position[k];p[3]=q.w;p[4]=q.x;p[5]=q.y;p[6]=q.z;}}
-     Dictionary controls=o.author_definition.get("initial_controls",Dictionary());for(auto key:controls.keys()){String name=key;int a=mj_name2id(s->model,mjOBJ_ACTUATOR,(o.prefix+name.utf8().get_data()).c_str());if(a>=0)candidate->ctrl[a]=double(controls[key]);}
+     Dictionary controls=o.committed_definition.get("initial_controls",Dictionary());for(auto key:controls.keys()){String name=key;int a=mj_name2id(s->model,mjOBJ_ACTUATOR,(o.prefix+name.utf8().get_data()).c_str());if(a>=0&&s->model->actuator_ctrlnum[a]==1){int c=s->model->actuator_ctrladr[a];if(c>=0&&c<s->model->nu)candidate->ctrl[c]=double(controls[key]);}}
     }
     mju_zero(candidate->qvel,s->model->nv);
    }
@@ -76,7 +80,7 @@ void MjPhysicsServer3D::process_world_commands(){
    if(!error.is_empty()){mj_deleteData(candidate);return error;}
    // No force or warm-start history is restored; contacts are freshly recomputed.
    mju_zero(candidate->qacc_warmstart,s->model->nv);
-   mj_deleteData(s->data);s->data=candidate;s->accumulator=0;s->single_steps=0;s->skip_tick=true;
+   mj_deleteData(s->data);s->data=candidate;s->accumulator=0;s->single_steps=0;s->skip_tick=true;++s->state_generation;
    if(s->viewer){s->viewer->history_count=0;s->viewer->history_cursor=-1;s->viewer->add_history(*s);}
    for(auto &entry:bodies){auto&b=*entry.second;if(b.space!=s->rid)continue;b.force=Vector3();b.torque=Vector3();b.constant_force=Vector3();b.constant_torque=Vector3();b.sleeping=false;read_body(b);}
    return {};

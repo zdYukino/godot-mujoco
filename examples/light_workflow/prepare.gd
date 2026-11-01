@@ -1,7 +1,8 @@
 extends SceneTree
 const Builder=preload("res://addons/godot_mujoco/model/author_builder.gd")
 const World=preload("res://addons/godot_mujoco/model/runtime_world.gd")
-const Instance=preload("res://addons/godot_mujoco/model/model_instance.gd")
+const Author=preload("res://addons/godot_mujoco/model/author_resource.gd")
+const Merge=preload("res://addons/godot_mujoco/model/author_merge.gd")
 func _initialize(): call_deferred("run")
 func run():
  var f=FileAccess.open("res://fixture.xml",FileAccess.WRITE)
@@ -10,10 +11,13 @@ func run():
  assert(doc.import_file("res://fixture.xml"))
  var package=await Builder.save_document(doc,"res://models","typed");assert(package.error.is_empty())
  var model=load(package.path)
- var world=World.new();world.name="Environment";world.world_design=model.fork();world.start_paused=true
+ var world=World.new();world.name="Environment";world.start_paused=true
+ var document: Resource=Author.from_xml("<mujoco><worldbody/></mujoco>").design
  for n in 2:
-  var instance=Instance.new();instance.name="First" if n==0 else "Second";instance.design=model;instance.position.x=n*2.0
-  world.add_child(instance);instance.owner=world
+  var candidate: Dictionary=Merge.resolve(Merge.plan(document,model,{"group_id":"first" if n==0 else "second","label":"First" if n==0 else "Second","placement":Transform3D(Basis.IDENTITY,Vector3(n*2.0,0,0))}))
+  if not candidate.get("ready",false): printerr(candidate.get("error","Canonical example source is not ready")); world.free(); quit(1); return
+  assert(document.restore_author(candidate.after).is_empty())
+ assert(world.configure_author_document(document).is_empty())
  var box=RigidBody3D.new();box.name="Box";box.position=Vector3(4,2,0)
  var shape=CollisionShape3D.new();shape.shape=BoxShape3D.new();shape.shape.size=Vector3.ONE*.4;box.add_child(shape)
  world.add_child(box);box.owner=world;shape.owner=world

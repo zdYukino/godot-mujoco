@@ -17,57 +17,85 @@
 
 [sub_resource type="Resource" id="Resource_kjvhd"]
 script = ExtResource("2_wkp8b")
+dependencies = {}
 document_id = "484745f4564d81211f97174824667847"
-tree = {
-"attrs": {},
-"children": [{
-"attrs": {
-"angle": "radian"
+format_version = 1
+groups = {
+"example_4a8da73eff811cee9ce59623": {
+"actuator_ids": ["a892a0cb6d2cb5be9c8750f4e02a7a16"],
+"asset_ids": [],
+"entity_ids": ["5e20a6bfec5ac1b9b69caf3f28488484", "2b0fca1b818cdfe2d788e400a10292d3", "164cc79e796197f773836ddfab75afaf", "26f10c74c730df70fb72f02567434593", "a892a0cb6d2cb5be9c8750f4e02a7a16"],
+"frame_id": "5e20a6bfec5ac1b9b69caf3f28488484",
+"id": "example_4a8da73eff811cee9ce59623",
+"label": "Second",
+"local_names": {
+"164cc79e796197f773836ddfab75afaf": "hinge",
+"26f10c74c730df70fb72f02567434593": "arm_geom",
+"2b0fca1b818cdfe2d788e400a10292d3": "arm",
+"a892a0cb6d2cb5be9c8750f4e02a7a16": "drive"
 },
-"children": [],
-"id": "5cdfa838148a22899dc78d4f770ff0cc",
-"tag": "compiler"
-}, {
-"attrs": {
-"gravity": "0 0 -9.81",
-"timestep": ".002"
+"placement": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 0),
+"provenance": {},
+"root_ids": ["2b0fca1b818cdfe2d788e400a10292d3"],
+"source_document_id": "4fea114a1244281ebdb7ba914152c02b"
 },
-"children": [],
-"id": "1d7790c8e6d25a1f5fcdcf3f647aeda7",
-"tag": "option"
-}, {
-"attrs": {},
-"children": [],
-"id": "6212cfe631c9aec50cd2e65a27c6ffa5",
-"tag": "worldbody"
-}],
-"id": "2e0a6c6af4c62f0411ae88068c850516",
-"tag": "mujoco"
+"example_d6abdfa28df78a2106308975": {
+"actuator_ids": ["0456d720abcd9758eeb08c353d1e6116"],
+"asset_ids": [],
+"entity_ids": ["20353ba0f44983294402b3b66e65a8f5", "a84b62ccb232065b312f316de4f61644", "66062c23fd4b597784957d97ae4cb06e", "17d8eb23f6cda6be58beb5254dd5b2c3", "0456d720abcd9758eeb08c353d1e6116"],
+"frame_id": "20353ba0f44983294402b3b66e65a8f5",
+"id": "example_d6abdfa28df78a2106308975",
+"label": "First",
+"local_names": {
+"0456d720abcd9758eeb08c353d1e6116": "drive",
+"17d8eb23f6cda6be58beb5254dd5b2c3": "arm_geom",
+"66062c23fd4b597784957d97ae4cb06e": "hinge",
+"a84b62ccb232065b312f316de4f61644": "arm"
+},
+"placement": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0),
+"provenance": {},
+"root_ids": ["a84b62ccb232065b312f316de4f61644"],
+"source_document_id": "533532322ddf172639a69e5f92d9ed37"
 }
-
-[sub_resource type="Resource" id="Resource_5tuhn"]
-script = ExtResource("2_wkp8b")
-document_id = "533532322ddf172639a69e5f92d9ed37"
+}
+initial_controls = {}
+initial_pose = {}
+mesh_options = {}
+provenance = {
+&"example_upgrade": {
+"fork_proof": {
+"matched_content": 0,
+"matched_ids": 0,
+"source_documents": ["533532322ddf172639a69e5f92d9ed37", "4fea114a1244281ebdb7ba914152c02b"],
+"verified_archive": ""
+},
+"world_document_id": "484745f4564d81211f97174824667847"
+},
+&"imports": {
+"example_4a8da73eff811cee9ce59623": {
+"document_id": "4fea114a1244281ebdb7ba914152c02b",
+"provenance": {}
+},
+"example_d6abdfa28df78a2106308975": {
+"document_id": "533532322ddf172639a69e5f92d9ed37",
+"provenance": {}
+}
+}
+}
+revision = 2
 tree = {
 "attrs": {},
 "children": [{
-"attrs": {
-"angle": "radian"
-},
-"children": [],
-"id": "f523cb77a5940759f09647e548307ccc",
-"tag": "compiler"
-}, {
-"attrs": {
-"timestep": ".002"
-},
-"children": [],
-"id": "cc86f443d1fac82f17c4e5715fad9fa3",
-"tag": "option"
-}, {
 "attrs": {},
 "children": [{
 "attrs": {
+&"name": "frame_20353ba0f4",
+&"pos": "0.0 0.0 0.0",
+&"quat": "1.0 0.0 0.0 0.0"
+},
+"children": [{
+"attrs": {
+&"childclass": "group_example_d6abdfa28df78a2106308975_main",
 "name": "arm",
 "pos": "0 0 1"
 },
@@ -95,196 +123,25 @@ tree = {
 "id": "a84b62ccb232065b312f316de4f61644",
 "tag": "body"
 }],
-"id": "85172c1417bbbe48193a9745f9cd9ba3",
-"tag": "worldbody"
+"id": "20353ba0f44983294402b3b66e65a8f5",
+"tag": "frame"
 }, {
-"attrs": {},
+"attrs": {
+&"name": "frame_5e20a6bfec",
+&"pos": "2.0 0.0 0.0",
+&"quat": "1.0 0.0 0.0 0.0"
+},
 "children": [{
 "attrs": {
-"joint": "hinge",
-"kp": "20",
-"name": "drive"
-},
-"children": [],
-"id": "0456d720abcd9758eeb08c353d1e6116",
-"tag": "position"
-}],
-"id": "ad0219423fc4a70953d0a8819cbeeb1b",
-"tag": "actuator"
-}],
-"id": "c59d66fcfcb0a7795eeab30254dcd1f3",
-"tag": "mujoco"
-}
-validated_revision = 0
-cached_entities = [{
-"kind": "body",
-"name": "world",
-"parent": "",
-"properties": {
-"compiler_inertia_policy": "automatic",
-"explicit_inertia": false,
-"inertia": [0.0, 0.0, 0.0],
-"inertia_mode": "automatic",
-"ipos": [0.0, 0.0, 0.0],
-"iquat": [1.0, 0.0, 0.0, 0.0],
-"mass": 0.0,
-"pos": [0.0, 0.0, 0.0],
-"pose_editable": true,
-"preview_transform": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0),
-"quat": [1.0, 0.0, 0.0, 0.0]
-}
-}, {
-"kind": "body",
-"name": "arm",
-"parent": "world",
-"properties": {
-"compiler_inertia_policy": "automatic",
-"explicit_inertia": false,
-"inertia": [0.03333333333333333, 0.03333333333333333, 0.006666666666666668],
-"inertia_mode": "automatic",
-"ipos": [0.0, 0.0, 0.0],
-"iquat": [1.0, 0.0, 0.0, 0.0],
-"mass": 1.0,
-"pos": [0.0, 0.0, 1.0],
-"pose_editable": true,
-"preview_transform": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0),
-"quat": [1.0, 0.0, 0.0, 0.0]
-}
-}, {
-"kind": "joint",
-"name": "hinge",
-"parent": "arm",
-"properties": {
-"axis": [0.0, 1.0, 0.0],
-"damping": 1.0,
-"damping_coefficients": [1.0, 0.0, 0.0],
-"damping_editable": true,
-"frictionloss": 0.0,
-"limited": true,
-"pos": [0.0, 0.0, 0.0],
-"qpos": [0.0],
-"range": [-1.0, 1.0],
-"type": "hinge",
-"unit": "rad"
-}
-}, {
-"kind": "geom",
-"name": "arm_geom",
-"parent": "arm",
-"properties": {
-"conaffinity": 1,
-"contype": 1,
-"density": 1000.0,
-"friction": [1.0, 0.005, 0.0001],
-"margin": 0.0,
-"mass": 1.0,
-"mesh": "",
-"pos": [0.0, 0.0, 0.0],
-"pose_editable": true,
-"quat": [1.0, 0.0, 0.0, 0.0],
-"size": [0.1, 0.1, 0.3],
-"size_editable": true,
-"type": 6
-}
-}, {
-"kind": "actuator",
-"name": "drive",
-"parent": "",
-"properties": {
-"bias_type": 1,
-"control": 0.0,
-"ctrl_limited": false,
-"ctrl_range": [0.0, 0.0],
-"dynamics_type": 0,
-"gain_type": 0,
-"gear": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-"kp": 20.0,
-"kv": 0.0,
-"target_joint": "hinge",
-"transmission_type": 0,
-"type": "position-compatible"
-}
-}]
-cached_geometry = [{
-"color": Color(0.5, 0.5, 0.5, 1),
-&"mesh_path": "res://mujoco_models/visual_cache/0795eac0a47cd2d312e4d7e1341620920de8936b8337e00d819a0521f2e3c89c.res",
-"name": "arm_geom",
-"size": Vector3(0.1, 0.1, 0.3),
-"transform": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0),
-"type": 6
-}]
-collision_geometry = [{
-"color": Color(0.5, 0.5, 0.5, 1),
-&"mesh_path": "res://mujoco_models/visual_cache/0795eac0a47cd2d312e4d7e1341620920de8936b8337e00d819a0521f2e3c89c.res",
-"name": "arm_geom",
-"preview_kind": "analytic_boundary",
-"size": Vector3(0.1, 0.1, 0.3),
-"transform": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0),
-"type": 6
-}]
-compiled_snapshot = {
-"format": 1,
-"source": "",
-"state": {
-"act": [],
-"ctrl": [0.0],
-"integration": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-"qpos": [0.0],
-"qvel": [0.0],
-"time": 0.0
-},
-"xml": "<mujoco model=\"MuJoCo Model\">
-  <compiler angle=\"radian\"/>
-
-  <worldbody>
-    <body name=\"arm\" pos=\"0 0 1\">
-      <joint name=\"hinge\" range=\"-1 1\" damping=\"1\" axis=\"0 1 0\"/>
-      <geom name=\"arm_geom\" size=\"0.1 0.1 0.3\" type=\"box\" mass=\"1\"/>
-    </body>
-  </worldbody>
-
-  <actuator>
-    <general name=\"drive\" joint=\"hinge\" input=\"pos\" biastype=\"affine\" gainprm=\"20\" biasprm=\"0 -20\"/>
-  </actuator>
-</mujoco>
-"
-}
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_2gh4u"]
-albedo_color = Color(0.5, 0.5, 0.5, 1)
-roughness = 0.85
-
-[sub_resource type="Resource" id="Resource_devvj"]
-script = ExtResource("2_wkp8b")
-document_id = "4fea114a1244281ebdb7ba914152c02b"
-tree = {
-"attrs": {},
-"children": [{
-"attrs": {
-"angle": "radian"
-},
-"children": [],
-"id": "83d70bc7ecc2e28b9f256b7d2e985a43",
-"tag": "compiler"
-}, {
-"attrs": {
-"timestep": ".002"
-},
-"children": [],
-"id": "c87425993bc7d0a68f9725d8a0e341e3",
-"tag": "option"
-}, {
-"attrs": {},
-"children": [{
-"attrs": {
-"name": "arm",
+&"childclass": "group_example_4a8da73eff811cee9ce59623_main",
+"name": "arm_2",
 "pos": "0 0 1"
 },
 "children": [{
 "attrs": {
 "axis": "0 1 0",
 "damping": "1",
-"name": "hinge",
+"name": "hinge_2",
 "range": "-1 1"
 },
 "children": [],
@@ -293,7 +150,7 @@ tree = {
 }, {
 "attrs": {
 "mass": "1",
-"name": "arm_geom",
+"name": "arm_geom_2",
 "size": ".1 .1 .3",
 "type": "box"
 },
@@ -304,160 +161,78 @@ tree = {
 "id": "2b0fca1b818cdfe2d788e400a10292d3",
 "tag": "body"
 }],
-"id": "adc69e90f55f6be04155ee7e3e7bedb8",
+"id": "5e20a6bfec5ac1b9b69caf3f28488484",
+"tag": "frame"
+}],
+"id": "098956d69a312c9c4e71afbe980e26cb",
 "tag": "worldbody"
+}, {
+"attrs": {
+"angle": "radian"
+},
+"children": [],
+"id": "5cdfa838148a22899dc78d4f770ff0cc",
+"tag": "compiler"
+}, {
+"attrs": {
+"gravity": "0 0 -9.81",
+"timestep": ".002"
+},
+"children": [],
+"id": "1d7790c8e6d25a1f5fcdcf3f647aeda7",
+"tag": "option"
 }, {
 "attrs": {},
 "children": [{
 "attrs": {
+&"class": "group_example_d6abdfa28df78a2106308975_main",
 "joint": "hinge",
 "kp": "20",
 "name": "drive"
 },
 "children": [],
+"id": "0456d720abcd9758eeb08c353d1e6116",
+"tag": "position"
+}, {
+"attrs": {
+&"class": "group_example_4a8da73eff811cee9ce59623_main",
+"joint": "hinge_2",
+"kp": "20",
+"name": "drive_2"
+},
+"children": [],
 "id": "a892a0cb6d2cb5be9c8750f4e02a7a16",
 "tag": "position"
 }],
-"id": "82e187b29313088dd6c986f03fc715e5",
+"id": "4350d9c7aa8d3cd0fd94b1ca7c8fca96",
 "tag": "actuator"
+}, {
+"attrs": {},
+"children": [{
+"attrs": {
+&"class": "group_example_d6abdfa28df78a2106308975_main"
+},
+"children": [],
+"id": "cbdad81660a0c9a9264b05d2865f640c",
+"tag": "default"
+}, {
+"attrs": {
+&"class": "group_example_4a8da73eff811cee9ce59623_main"
+},
+"children": [],
+"id": "28522b960285d130f787b31ff4713a41",
+"tag": "default"
 }],
-"id": "efd6ff98f0522f6833e1d8ae66acaced",
+"id": "531f59d053880de4d95bae2c768dd4be",
+"tag": "default"
+}],
+"id": "2e0a6c6af4c62f0411ae88068c850516",
 "tag": "mujoco"
 }
-validated_revision = 0
-cached_entities = [{
-"kind": "body",
-"name": "world",
-"parent": "",
-"properties": {
-"compiler_inertia_policy": "automatic",
-"explicit_inertia": false,
-"inertia": [0.0, 0.0, 0.0],
-"inertia_mode": "automatic",
-"ipos": [0.0, 0.0, 0.0],
-"iquat": [1.0, 0.0, 0.0, 0.0],
-"mass": 0.0,
-"pos": [0.0, 0.0, 0.0],
-"pose_editable": true,
-"preview_transform": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0),
-"quat": [1.0, 0.0, 0.0, 0.0]
-}
-}, {
-"kind": "body",
-"name": "arm",
-"parent": "world",
-"properties": {
-"compiler_inertia_policy": "automatic",
-"explicit_inertia": false,
-"inertia": [0.03333333333333333, 0.03333333333333333, 0.006666666666666668],
-"inertia_mode": "automatic",
-"ipos": [0.0, 0.0, 0.0],
-"iquat": [1.0, 0.0, 0.0, 0.0],
-"mass": 1.0,
-"pos": [0.0, 0.0, 1.0],
-"pose_editable": true,
-"preview_transform": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0),
-"quat": [1.0, 0.0, 0.0, 0.0]
-}
-}, {
-"kind": "joint",
-"name": "hinge",
-"parent": "arm",
-"properties": {
-"axis": [0.0, 1.0, 0.0],
-"damping": 1.0,
-"damping_coefficients": [1.0, 0.0, 0.0],
-"damping_editable": true,
-"frictionloss": 0.0,
-"limited": true,
-"pos": [0.0, 0.0, 0.0],
-"qpos": [0.0],
-"range": [-1.0, 1.0],
-"type": "hinge",
-"unit": "rad"
-}
-}, {
-"kind": "geom",
-"name": "arm_geom",
-"parent": "arm",
-"properties": {
-"conaffinity": 1,
-"contype": 1,
-"density": 1000.0,
-"friction": [1.0, 0.005, 0.0001],
-"margin": 0.0,
-"mass": 1.0,
-"mesh": "",
-"pos": [0.0, 0.0, 0.0],
-"pose_editable": true,
-"quat": [1.0, 0.0, 0.0, 0.0],
-"size": [0.1, 0.1, 0.3],
-"size_editable": true,
-"type": 6
-}
-}, {
-"kind": "actuator",
-"name": "drive",
-"parent": "",
-"properties": {
-"bias_type": 1,
-"control": 0.0,
-"ctrl_limited": false,
-"ctrl_range": [0.0, 0.0],
-"dynamics_type": 0,
-"gain_type": 0,
-"gear": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-"kp": 20.0,
-"kv": 0.0,
-"target_joint": "hinge",
-"transmission_type": 0,
-"type": "position-compatible"
-}
-}]
-cached_geometry = [{
-"color": Color(0.5, 0.5, 0.5, 1),
-&"mesh_path": "res://mujoco_models/visual_cache/0795eac0a47cd2d312e4d7e1341620920de8936b8337e00d819a0521f2e3c89c.res",
-"name": "arm_geom",
-"size": Vector3(0.1, 0.1, 0.3),
-"transform": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0),
-"type": 6
-}]
-collision_geometry = [{
-"color": Color(0.5, 0.5, 0.5, 1),
-&"mesh_path": "res://mujoco_models/visual_cache/0795eac0a47cd2d312e4d7e1341620920de8936b8337e00d819a0521f2e3c89c.res",
-"name": "arm_geom",
-"preview_kind": "analytic_boundary",
-"size": Vector3(0.1, 0.1, 0.3),
-"transform": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0),
-"type": 6
-}]
-compiled_snapshot = {
-"format": 1,
-"source": "",
-"state": {
-"act": [],
-"ctrl": [0.0],
-"integration": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-"qpos": [0.0],
-"qvel": [0.0],
-"time": 0.0
-},
-"xml": "<mujoco model=\"MuJoCo Model\">
-  <compiler angle=\"radian\"/>
 
-  <worldbody>
-    <body name=\"arm\" pos=\"0 0 1\">
-      <joint name=\"hinge\" range=\"-1 1\" damping=\"1\" axis=\"0 1 0\"/>
-      <geom name=\"arm_geom\" size=\"0.1 0.1 0.3\" type=\"box\" mass=\"1\"/>
-    </body>
-  </worldbody>
-
-  <actuator>
-    <general name=\"drive\" joint=\"hinge\" input=\"pos\" biastype=\"affine\" gainprm=\"20\" biasprm=\"0 -20\"/>
-  </actuator>
-</mujoco>
-"
-}
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_2gh4u"]
+albedo_color = Color(0.5, 0.5, 0.5, 1)
+roughness = 0.85
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_3b0ty"]
 albedo_color = Color(0.5, 0.5, 0.5, 1)
@@ -482,10 +257,13 @@ script = ExtResource("99_workflow")
 script = ExtResource("1_03owx")
 world_design = SubResource("Resource_kjvhd")
 start_paused = true
+canonical_authoring = true
+design_instance_id = "example_world_456e7669726f6e6d656e74"
 
 [node name="First" type="Node3D" parent="Environment" unique_id=1166217940]
 script = ExtResource("3_20pc6")
-design = SubResource("Resource_5tuhn")
+group_id = "example_d6abdfa28df78a2106308975"
+design_instance_id = "example_instance_d6abdfa28df78a2106308975"
 
 [node name="arm" type="Node3D" parent="Environment/First" unique_id=1221816318]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
@@ -508,7 +286,8 @@ mesh = ExtResource("7_j4qnp")
 [node name="Second" type="Node3D" parent="Environment" unique_id=2136125665]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 0)
 script = ExtResource("3_20pc6")
-design = SubResource("Resource_devvj")
+group_id = "example_4a8da73eff811cee9ce59623"
+design_instance_id = "example_instance_4a8da73eff811cee9ce59623"
 
 [node name="arm" type="Node3D" parent="Environment/Second" unique_id=1968223248]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)

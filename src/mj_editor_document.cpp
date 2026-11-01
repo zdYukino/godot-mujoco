@@ -1,6 +1,7 @@
 #include "physics/mj_dictionary_compat.h"
 #include "physics/mj_load_trace.h"
 #include "mj_editor_document.h"
+#include "mj_actuator_projection.h"
 #include "physics/mj_assets.h"
 #include "physics/mj_options.h"
 #include "physics/mj_g1_import.h"
@@ -19,6 +20,8 @@
 #include <vector>
 #include <array>
 #include <cstring>
+#include <sstream>
+#include <iomanip>
 namespace godot {
 namespace {
 Array numbers(const mjtNum *p,int n){Array a;for(int i=0;i<n;++i)a.push_back(p[i]);return a;}
@@ -53,10 +56,11 @@ void MjEditorDocument::_bind_methods(){
  ClassDB::bind_method(D_METHOD("inspect"),&MjEditorDocument::inspect);
  ClassDB::bind_method(D_METHOD("collision_preview","slice_fraction","resolution"),&MjEditorDocument::collision_preview,DEFVAL(.33),DEFVAL(65));
  ClassDB::bind_method(D_METHOD("geometry"),&MjEditorDocument::geometry);
+ ClassDB::bind_method(D_METHOD("actuator_markers","options"),&MjEditorDocument::actuator_markers,DEFVAL(Dictionary()));
  ClassDB::bind_method(D_METHOD("set_paused","paused"),&MjEditorDocument::set_paused);
  ClassDB::bind_method(D_METHOD("is_paused"),&MjEditorDocument::is_paused);
- ClassDB::bind_method(D_METHOD("control_signature"),&MjEditorDocument::control_signature);
- ClassDB::bind_method(D_METHOD("preset_candidate","preset"),&MjEditorDocument::preset_candidate);
+ ClassDB::bind_method(D_METHOD("control_signature","scope"),&MjEditorDocument::control_signature,DEFVAL(Dictionary()));
+ ClassDB::bind_method(D_METHOD("preset_candidate","preset","scope"),&MjEditorDocument::preset_candidate,DEFVAL(Dictionary()));
  ClassDB::bind_method(D_METHOD("advance","seconds"),&MjEditorDocument::advance);
  ClassDB::bind_method(D_METHOD("get_error"),&MjEditorDocument::get_error);
 }
@@ -77,22 +81,43 @@ bool MjEditorDocument::compile_author(const String &text,const Dictionary &initi
   if(!read_values(initial[key],data->qpos+model->jnt_qposadr[j],count)){error="Invalid initial joint position: "+label;return false;}
  }
  for(auto key:initial_controls.keys()){String label=key;int a=mj_name2id(model,mjOBJ_ACTUATOR,label.utf8().get_data());double value=0;
-  if(a<0||!scalar(initial_controls[key],value)||(model->actuator_ctrllimited[a]&&(value<model->actuator_ctrlrange[2*a]||value>model->actuator_ctrlrange[2*a+1]))){error="Invalid initial actuator control: "+label;return false;}data->ctrl[a]=value;
+  int control=a>=0?model->actuator_ctrladr[a]:-1;
+  if(a<0||model->actuator_ctrlnum[a]!=1||control<0||control>=model->nu||!scalar(initial_controls[key],value)||(model->actuator_ctrllimited[control]&&(value<model->actuator_ctrlrange[2*control]||value>model->actuator_ctrlrange[2*control+1]))){error="Invalid initial actuator control: "+label;return false;}data->ctrl[control]=value;
  }
  mj_normalizeQuat(model,data->qpos);mj_forward(model,data);
  for(int i=0;i<model->nv;++i)if(!std::isfinite(data->qacc[i])){error="Nonfinite authored initial dynamics";return false;}
  paused=true;return true;
 }
 bool MjEditorDocument::compose_author_world(const Dictionary &request){
- Array sources=request.get("sources",Array());bool custom_depth=false;
+ bool canonical=String(request.get("mode",String()))=="canonical";
+ Dictionary document=request.get("canonical",Dictionary());
+ Array sources=request.get("sources",Array());bool custom_depth=canonical&&!Dictionary(document.get("mesh_options",Dictionary())).is_empty();
  for(int i=0;i<sources.size();++i)if(!Dictionary(Dictionary(sources[i]).get("mesh_options",Dictionary())).is_empty())custom_depth=true;
  GmjMeshCacheScope cache(custom_depth);
- char e[2048]={};String text=request.get("base_xml",String());
+ char e[2048]={};String text=canonical?String(request.get("canonical_xml",String())):String(request.get("base_xml",String()));
  auto*c=mj_parseXMLString(text.utf8().get_data(),nullptr,e,sizeof(e));if(!c){error=String::utf8(e);return false;}
  auto fail=[&](const String&message){error=message;mj_deleteSpec(c);return false;};
  PackedByteArray options=request.get("options",PackedByteArray());
  if(options.size()!=sizeof(mjOption))return fail("Compiler/world option ABI mismatch");
  std::memcpy(&c->option,options.ptr(),sizeof(mjOption));mjs_setDeepCopy(c,1);
+ if(canonical){
+  if(mjs_firstElement(c,mjOBJ_PLUGIN))return fail("Plugins are disabled in author worlds");
+  bool mocap=false;for(auto*body=mjs_firstElement(c,mjOBJ_BODY);body;body=mjs_nextElement(c,body))mocap=mocap||mjs_asBody(body)->mocap;
+  if(c->nuserdata||c->nkey||mjs_firstElement(c,mjOBJ_KEY)||mocap)return fail("Shared author worlds do not support global userdata, mocap sources or keyframes; author data is preserved");
+  if(mjs_firstElement(c,mjOBJ_FLEX)||mjs_firstElement(c,mjOBJ_SKIN))return fail("Flex and skin authoring need a dedicated node adapter; source is preserved");
+  String mesh_error=gmj_apply_mesh_options(c,document.get("mesh_options",Dictionary()));if(!mesh_error.is_empty())return fail(mesh_error);
+  Dictionary runtime=request.get("runtime_drives",Dictionary());
+  for(auto key:runtime.keys()){String label=key;auto*element=mjs_findElement(c,mjOBJ_ACTUATOR,label.utf8().get_data());if(!element)return fail("Missing canonical runtime preset actuator");auto*a=mjs_asActuator(element);Dictionary fields=runtime[key];if(fields.has("kp")){a->gainprm[0]=double(fields["kp"]);a->biasprm[1]=-double(fields["kp"]);}if(fields.has("kv")){a->biasprm[2]=-double(fields["kv"]);if(!fields.has("kp"))a->gainprm[0]=double(fields["kv"]);}}
+  String generated=request.get("base_xml",String()),prefix=document.get("augmentation_prefix",String());
+  if(prefix.is_empty())return fail("Canonical augmentation namespace is missing");
+  auto*child=mj_parseXMLString(generated.utf8().get_data(),nullptr,e,sizeof(e));if(!child)return fail(String::utf8(e));
+  child->option=c->option;
+  auto*frame=mjs_addFrame(mjs_findBody(c,"world"),nullptr);
+  auto*attached=mjs_attach(frame->element,mjs_findBody(child,"world")->element,prefix.utf8().get_data(),"");
+  if(!attached){String message=String::utf8(mjs_getError(c));mj_deleteSpec(child);return fail(message);}
+  auto*wrapper=mjs_asBody(attached);if(!wrapper||!mjs_bodyToFrame(&wrapper)){mj_deleteSpec(child);return fail("Cannot flatten generated Godot physics world");}
+  mj_deleteSpec(child);
+ }
  for(int i=0;i<sources.size();++i){Dictionary source=sources[i];String xml=source["xml"],prefix=source["prefix"];
   auto*child=mj_parseXMLString(xml.utf8().get_data(),nullptr,e,sizeof(e));if(!child)return fail(String::utf8(e));
   if(mjs_firstElement(child,mjOBJ_PLUGIN)){mj_deleteSpec(child);return fail("Plugins are disabled in author worlds");}
@@ -115,6 +140,7 @@ bool MjEditorDocument::compose_author_world(const Dictionary &request){
   auto*wrapper=mjs_asBody(attached);if(!wrapper||!mjs_bodyToFrame(&wrapper)){mj_deleteSpec(child);return fail("Cannot flatten imported model world");}
   mj_deleteSpec(child);
  }
+ if(canonical){Dictionary source;source["initial"]=document.get("initial",Dictionary());source["initial_controls"]=document.get("initial_controls",Dictionary());source["prefix"]="";source["pose"]=document.get("world_transform",Transform3D());sources.push_back(source);}
  if(!commit(c,Dictionary(),false))return false;
  for(int i=0;i<sources.size();++i){Dictionary source=sources[i],initial=source.get("initial",Dictionary());String prefix=source["prefix"];Transform3D pose=source.get("pose",Transform3D());
   for(auto key:initial.keys()){String label=key;int j=mj_name2id(model,mjOBJ_JOINT,(prefix+label).utf8().get_data());if(j<0)continue;
@@ -122,23 +148,25 @@ bool MjEditorDocument::compose_author_world(const Dictionary &request){
    if(!read_values(initial[key],p,count)){error="Invalid authored initial joint: "+label;return false;}
    if(model->jnt_type[j]==mjJNT_FREE){Vector3 pos=godot_to_mj(pose.basis).xform(Vector3(p[0],p[1],p[2]))+godot_to_mj(pose.origin);Quaternion q=godot_to_mj(pose.basis).get_rotation_quaternion()*Quaternion(p[4],p[5],p[6],p[3]);for(int k=0;k<3;++k)p[k]=pos[k];p[3]=q.w;p[4]=q.x;p[5]=q.y;p[6]=q.z;}
   }
-  Dictionary controls=source.get("initial_controls",Dictionary());for(auto key:controls.keys()){String label=key;int a=mj_name2id(model,mjOBJ_ACTUATOR,(prefix+label).utf8().get_data());double value=0;if(a<0||!scalar(controls[key],value)||(model->actuator_ctrllimited[a]&&(value<model->actuator_ctrlrange[2*a]||value>model->actuator_ctrlrange[2*a+1]))){error="Invalid initial control";return false;}data->ctrl[a]=value;}
+  Dictionary controls=source.get("initial_controls",Dictionary());for(auto key:controls.keys()){String label=key;int a=mj_name2id(model,mjOBJ_ACTUATOR,(prefix+label).utf8().get_data());double value=0;int c=a>=0?model->actuator_ctrladr[a]:-1;if(a<0||model->actuator_ctrlnum[a]!=1||c<0||c>=model->nu||!scalar(controls[key],value)||(model->actuator_ctrllimited[c]&&(value<model->actuator_ctrlrange[2*c]||value>model->actuator_ctrlrange[2*c+1]))){error="Invalid initial control";return false;}data->ctrl[c]=value;}
  }
  return apply_dynamic_snapshot(request.get("state",Dictionary()),request.get("aliases",Dictionary()),request.get("reset",Dictionary()));
 }
 bool MjEditorDocument::apply_dynamic_snapshot(const Dictionary &state,const Dictionary &aliases,const Dictionary &reset){
  if(!model||!data){error="No candidate world";return false;}
  Dictionary joints=state.get("joints",Dictionary()),actuators=state.get("actuators",Dictionary());
- for(int j=0;j<model->njnt;++j){String name=String::utf8(mj_id2name(model,mjOBJ_JOINT,j)),old=aliases.get(name,name);if(reset.has(name)||!joints.has(old))continue;
+ Dictionary joint_aliases=aliases.has("joints")?Dictionary(aliases["joints"]):aliases,actuator_aliases=aliases.has("actuators")?Dictionary(aliases["actuators"]):aliases;
+ Dictionary joint_reset=reset.has("joints")?Dictionary(reset["joints"]):reset,actuator_reset=reset.get("actuators",Dictionary());
+ for(int j=0;j<model->njnt;++j){const char*raw_name=mj_id2name(model,mjOBJ_JOINT,j);if(!raw_name)continue;String name=String::utf8(raw_name),old=joint_aliases.get(name,name);if(joint_reset.has(name)||!joints.has(old))continue;
   Dictionary values=joints[old];if(int(values.get("type",-1))!=model->jnt_type[j])continue;
   int nq=model->jnt_type[j]==mjJNT_FREE?7:model->jnt_type[j]==mjJNT_BALL?4:1,nv=model->jnt_type[j]==mjJNT_FREE?6:model->jnt_type[j]==mjJNT_BALL?3:1;
   if(!read_values(values.get("qpos",Array()),data->qpos+model->jnt_qposadr[j],nq)||!read_values(values.get("qvel",Array()),data->qvel+model->jnt_dofadr[j],nv)){error="Invalid migrated joint state";return false;}
   if(values.has("warmstart"))read_values(values["warmstart"],data->qacc_warmstart+model->jnt_dofadr[j],nv);
  }
- for(int a=0;a<model->nu;++a){String name=String::utf8(mj_id2name(model,mjOBJ_ACTUATOR,a)),old=aliases.get(name,name);bool reset_target=false;
-  if(model->actuator_trntype[a]==mjTRN_JOINT||model->actuator_trntype[a]==mjTRN_JOINTINPARENT){const char*target=mj_id2name(model,mjOBJ_JOINT,model->actuator_trnid[2*a]);reset_target=target&&reset.has(String::utf8(target));}
+ for(int a=0;a<model->nactuator;++a){const char*raw_name=mj_id2name(model,mjOBJ_ACTUATOR,a);if(!raw_name)continue;String name=String::utf8(raw_name),old=actuator_aliases.get(name,name);bool reset_target=actuator_reset.has(name);
+  if(model->actuator_trntype[a]==mjTRN_JOINT||model->actuator_trntype[a]==mjTRN_JOINTINPARENT){const char*target=mj_id2name(model,mjOBJ_JOINT,model->actuator_trnid[2*a]);reset_target=reset_target||(target&&joint_reset.has(String::utf8(target)));}
   if(reset_target||!actuators.has(old))continue;
-  Dictionary values=actuators[old];double control=0;if(scalar(values.get("ctrl",0.),control))data->ctrl[a]=control;
+  Dictionary values=actuators[old];int c=model->actuator_ctrladr[a],nc=model->actuator_ctrlnum[a];if(c<0||nc<0||c+nc>model->nu){error="Invalid migrated actuator address";return false;}double control=0;Variant controls=values.get("ctrl",0.);if(nc==1&&scalar(controls,control))data->ctrl[c]=control;else if(!read_values(controls,data->ctrl+c,nc)){error="Migrated actuator input count changed";return false;}
   if(int(values.get("type",-1))==model->actuator_dyntype[a])read_values(values.get("act",Array()),data->act+model->actuator_actadr[a],model->actuator_actnum[a]);
  }
  double time=0;if(scalar(state.get("time",0.),time)&&time>=0)data->time=time;
@@ -197,10 +225,30 @@ bool MjEditorDocument::commit(mjSpec*c,const Dictionary &state,bool migrate){
  spec=c;model=m;data=d;if(!migrate)explicit_mesh_options.clear();accumulator=0;error="";++revision;return true;
 }
 String MjEditorDocument::xml() const {if(!spec)return {};char error[1024]={};int n=mj_saveXMLString(spec,nullptr,0,error,sizeof(error));if(n<=0)return {};std::vector<char>b(n+1);if(mj_saveXMLString(spec,b.data(),b.size(),error,sizeof(error)))return {};return String::utf8(b.data());}
-String MjEditorDocument::control_signature() const {
+String MjEditorDocument::control_signature(const Dictionary&scope) const {
+ if(!scope.is_empty()){
+  if(!model||!data||scope.get("entities",Variant()).get_type()!=Variant::ARRAY)return {};
+  // A scoped fingerprint uses the selected source IDs and compiled physics,
+  // independent of another group's indices, assets or global visual fields.
+  std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17)<<"canonical-control-1;";
+  auto values=[&](const mjtNum*p,int n){for(int i=0;i<n;++i)out<<p[i]<<',';out<<';';};
+  Array entities=scope["entities"];std::set<std::string> identities;
+  for(int i=0;i<entities.size();++i){Dictionary item=entities[i];String kind=item.get("kind",String()),label=item.get("name",String()),id=item.get("id",String());if(id.is_empty()||!identities.insert(id.utf8().get_data()).second)return {};
+   if(kind!="body"&&kind!="joint"&&kind!="geom"&&kind!="actuator")continue;
+   out<<id.utf8().get_data()<<':'<<kind.utf8().get_data()<<';';
+   if(kind=="body"){int b=mj_name2id(model,mjOBJ_BODY,label.utf8().get_data());if(b<0)return {};out<<model->body_mass[b]<<','<<model->body_gravcomp[b]<<';';values(model->body_inertia+3*b,3);values(model->body_pos+3*b,3);values(model->body_quat+4*b,4);values(model->body_ipos+3*b,3);values(model->body_iquat+4*b,4);}
+   else if(kind=="joint"){int j=mj_name2id(model,mjOBJ_JOINT,label.utf8().get_data());if(j<0)return {};out<<model->jnt_type[j]<<','<<model->jnt_limited[j]<<';';values(model->jnt_pos+3*j,3);values(model->jnt_axis+3*j,3);values(model->jnt_range+2*j,2);int nv=model->jnt_type[j]==mjJNT_FREE?6:model->jnt_type[j]==mjJNT_BALL?3:1;values(model->dof_damping+model->jnt_dofadr[j],nv);values(model->dof_armature+model->jnt_dofadr[j],nv);values(model->dof_frictionloss+model->jnt_dofadr[j],nv);}
+   else if(kind=="geom"){int g=mj_name2id(model,mjOBJ_GEOM,label.utf8().get_data());if(g<0)return {};out<<model->geom_type[g]<<','<<model->geom_contype[g]<<','<<model->geom_conaffinity[g]<<';';values(model->geom_size+3*g,3);values(model->geom_pos+3*g,3);values(model->geom_quat+4*g,4);values(model->geom_friction+3*g,3);}
+   else if(kind=="actuator"){int a=mj_name2id(model,mjOBJ_ACTUATOR,label.utf8().get_data());if(a<0||model->actuator_trntype[a]!=mjTRN_JOINT||model->actuator_ctrlnum[a]!=1||model->actuator_outnum[a]!=1)return {};int c=model->actuator_ctrladr[a],o=model->actuator_outadr[a];if(c<0||c>=model->nu||o<0||o>=model->nout)return {};String drive=drive_kind(model,a);out<<drive.utf8().get_data()<<','<<model->actuator_dyntype[a]<<','<<model->actuator_gaintype[a]<<','<<model->actuator_biastype[a]<<','<<model->actuator_ctrllimited[c]<<';';values(model->actuator_gear+6*o,6);values(model->actuator_ctrlrange+2*c,2);values(model->actuator_dynprm+mjNDYN*a,mjNDYN);
+    for(int k=0;k<mjNGAIN;++k)out<<((k==0&&drive!="general/non-PD")?1.:model->actuator_gainprm[mjNGAIN*a+k])<<',';
+    for(int k=0;k<mjNBIAS;++k)out<<((drive=="position-compatible"&&(k==1||k==2))?(k==1?-1.:0.):(drive=="velocity-compatible"&&k==2)?-1.:model->actuator_biasprm[mjNBIAS*a+k])<<',';
+   }
+  }
+  return String::utf8(out.str().c_str()).sha256_text();
+ }
  Ref<MjEditorDocument> copy;copy.instantiate();if(!copy->restore(snapshot()))return {};
- for(int a=0;a<model->nu;++a){
-  if(model->actuator_trntype[a]!=mjTRN_JOINT)return {};
+ for(int a=0;a<model->nactuator;++a){
+  if(model->actuator_trntype[a]!=mjTRN_JOINT||model->actuator_ctrlnum[a]!=1||model->actuator_outnum[a]!=1)return {};
   String kind=drive_kind(model,a);Dictionary gains,cmd;
   if(kind=="position-compatible"){gains["kp"]=1.;gains["kv"]=0.;}
   else if(kind=="velocity-compatible")gains["kv"]=1.;
@@ -210,20 +258,23 @@ String MjEditorDocument::control_signature() const {
  }
  return copy->xml().sha256_text();
 }
-Dictionary MjEditorDocument::preset_candidate(const Dictionary &preset) const {
+Dictionary MjEditorDocument::preset_candidate(const Dictionary &preset,const Dictionary&scope) const {
  auto fail=[](const String &error){Dictionary result;result["error"]=error;return result;};
  if(!paused)return fail("Pause before loading a preset");
  Variant format=preset.get("format",Variant());
  if((format.get_type()!=Variant::INT&&format.get_type()!=Variant::FLOAT)||double(format)!=2||Variant(preset.get("mapping",Variant())).get_type()!=Variant::STRING||Variant(preset.get("kind",Variant())).get_type()!=Variant::STRING)return fail("Invalid control preset schema");
  if(preset.size()!=4||String(preset.get("kind",String()))!="godot-mujoco-control-preset"||Variant(preset.get("drives",Variant())).get_type()!=Variant::DICTIONARY)return fail("Invalid control preset schema");
- String signature=control_signature();if(signature.is_empty())return fail("Preset requires supported joint transmissions");
+ String signature=control_signature(scope);if(signature.is_empty())return fail("Preset requires supported joint transmissions");
  if(String(preset.get("mapping",String()))!=signature)return fail("Model/joint/actuator mapping or design is incompatible");
- Dictionary drives=preset["drives"];if(drives.size()!=model->nu)return fail("Actuator set mismatch");
+ Dictionary selected;
+ if(scope.is_empty()){for(int a=0;a<model->nactuator;++a)selected[name(model,mjOBJ_ACTUATOR,a)]=name(model,mjOBJ_ACTUATOR,a);}
+ else{Array members=scope.get("entities",Array());for(int i=0;i<members.size();++i){Dictionary item=members[i];if(item.get("kind",String())!=String("actuator"))continue;String native=item.get("name",String()),local=item.get("local_name",native);if(local.is_empty()||selected.has(local))return fail("Ambiguous group-local actuator");selected[local]=native;}}
+ Dictionary drives=preset["drives"];if(drives.size()!=selected.size())return fail("Actuator set mismatch");
  Ref<MjEditorDocument> copy;copy.instantiate();if(!copy->restore(snapshot()))return fail(copy->get_error());
- for(int a=0;a<model->nu;++a){
-  String label=name(model,mjOBJ_ACTUATOR,a),kind=drive_kind(model,a);
-  if(label.is_empty()||!drives.has(label)||Variant(drives[label]).get_type()!=Variant::DICTIONARY)return fail("Missing named actuator");
-  Dictionary fields=drives[label];int count=kind=="position-compatible"?3:kind=="velocity-compatible"?2:1;
+ for(auto key:selected.keys()){
+  String label=selected[key];int a=mj_name2id(model,mjOBJ_ACTUATOR,label.utf8().get_data());if(a<0)return fail("Missing group actuator");String kind=drive_kind(model,a);
+  if(label.is_empty()||!drives.has(key)||Variant(drives[key]).get_type()!=Variant::DICTIONARY)return fail("Missing named actuator");
+  Dictionary fields=drives[key];int count=kind=="position-compatible"?3:kind=="velocity-compatible"?2:1;
   if(fields.size()!=count||!fields.has("control")||(count>1&&!fields.has("kv"))||(count==3&&!fields.has("kp")))return fail("Invalid preset fields");
   for(auto key:{"control","kp","kv"})if(fields.has(key)){double value;if(!scalar(fields[key],value))return fail("Invalid numeric preset field");}
   Dictionary gains=fields.duplicate();gains.erase("control");Dictionary cmd;
@@ -257,7 +308,7 @@ bool MjEditorDocument::restore(const Dictionary&r){paused=true;if((int(r.get("fo
  if(!commit(c,r["state"],false))return false;replace_dictionary(explicit_mesh_options,Dictionary(r.get("mesh_options",Dictionary())).duplicate(true));source=r.get("source",String());return true;}
 bool MjEditorDocument::import_g1(const String &path,bool free_base,bool relaxed){String absolute=ProjectSettings::get_singleton()->globalize_path(path);auto*c=gmj_import_g1(absolute,error,free_base,relaxed);if(!c)return false;if(!commit(c,Dictionary(),false))return false;
  for(int j=0;j<model->njnt;++j)if(model->jnt_type[j]==mjJNT_HINGE&&model->jnt_limited[j])data->qpos[model->jnt_qposadr[j]]=std::clamp(0.0,model->jnt_range[2*j]+.001,model->jnt_range[2*j+1]-.001);
- for(int a=0;a<model->nu;++a)if(model->actuator_trntype[a]==mjTRN_JOINT)data->ctrl[a]=data->qpos[model->jnt_qposadr[model->actuator_trnid[2*a]]];
+ for(int a=0;a<model->nactuator;++a)if(model->actuator_trntype[a]==mjTRN_JOINT&&model->actuator_ctrlnum[a]==1){int c=model->actuator_ctrladr[a];if(c>=0&&c<model->nu)data->ctrl[c]=data->qpos[model->jnt_qposadr[model->actuator_trnid[2*a]]];}
  mj_forward(model,data);source=absolute;paused=true;return true;}
 bool MjEditorDocument::import_file(const String&path){
  paused=true;String absolute=ProjectSettings::get_singleton()->globalize_path(path);char e[2048]={};
@@ -294,7 +345,7 @@ bool MjEditorDocument::edit(const Dictionary &cmd){
  error="";String op=cmd.get("op",String()),kind=cmd.get("kind",String()),n=cmd.get("name",String());Dictionary values=cmd.get("values",Dictionary());
  if(op=="control"||op=="qpos"){
   double value;if(!scalar(cmd.get("value",Variant()),value)){error="A finite numeric value is required";return false;}
-  if(op=="control"){int a=mj_name2id(model,mjOBJ_ACTUATOR,n.utf8().get_data());if(a<0){error="Unknown actuator";return false;}if(model->actuator_ctrllimited[a]&&(value<model->actuator_ctrlrange[2*a]||value>model->actuator_ctrlrange[2*a+1])){error="Control outside actuator limits";return false;}data->ctrl[a]=value;}
+  if(op=="control"){int a=mj_name2id(model,mjOBJ_ACTUATOR,n.utf8().get_data());if(a<0){error="Unknown actuator";return false;}if(model->actuator_ctrlnum[a]!=1){error="Scalar control requires one input";return false;}int c=model->actuator_ctrladr[a];if(c<0||c>=model->nu||(model->actuator_ctrllimited[c]&&(value<model->actuator_ctrlrange[2*c]||value>model->actuator_ctrlrange[2*c+1]))){error="Control outside actuator limits";return false;}data->ctrl[c]=value;}
   else {if(!paused){error="Pause before setting joint position";return false;}int j=mj_name2id(model,mjOBJ_JOINT,n.utf8().get_data());if(j<0||(model->jnt_type[j]!=mjJNT_HINGE&&model->jnt_type[j]!=mjJNT_SLIDE)){error="Direct qpos editing supports scalar hinge/slide joints";return false;}if(model->jnt_limited[j]&&(value<model->jnt_range[2*j]||value>model->jnt_range[2*j+1])){error="Position outside joint limits";return false;}data->qpos[model->jnt_qposadr[j]]=value;data->qvel[model->jnt_dofadr[j]]=0;}
   mj_forward(model,data);++revision;return true;
  }
@@ -376,10 +427,28 @@ Dictionary MjEditorDocument::inspect() const {
  for(int b=0;b<model->nbody;++b){Dictionary e,props;e["kind"]="body";e["name"]=name(model,mjOBJ_BODY,b);e["parent"]=b?name(model,mjOBJ_BODY,model->body_parentid[b]):String();props["preview_transform"]=pose(data->xpos+3*b,data->xmat+9*b);props["mass"]=model->body_mass[b];props["inertia"]=numbers(model->body_inertia+3*b,3);props["ipos"]=numbers(model->body_ipos+3*b,3);props["iquat"]=numbers(model->body_iquat+4*b,4);props["pos"]=numbers(model->body_pos+3*b,3);props["quat"]=numbers(model->body_quat+4*b,4);auto*sb=mjs_findBody(spec,String(e["name"]).utf8().get_data());props["explicit_inertia"]=sb?bool(sb->explicitinertial):false;props["inertia_mode"]=sb&&sb->explicitinertial?"manual":"automatic";props["compiler_inertia_policy"]=spec->compiler.inertiafromgeom==mjINERTIAFROMGEOM_AUTO?"automatic":spec->compiler.inertiafromgeom==mjINERTIAFROMGEOM_TRUE?"forced geometry":"disabled geometry";props["pose_editable"]=sb&&!mjs_getFrame(sb->element);e["properties"]=props;entities.push_back(e);}
  for(int j=0;j<model->njnt;++j){Dictionary e,p;e["kind"]="joint";e["name"]=name(model,mjOBJ_JOINT,j);e["parent"]=name(model,mjOBJ_BODY,model->jnt_bodyid[j]);const char*types[]={"free","ball","slide","hinge"};int t=model->jnt_type[j];p["pos"]=numbers(model->jnt_pos+3*j,3);p["axis"]=numbers(model->jnt_axis+3*j,3);p["type"]=types[t];p["qpos"]=numbers(data->qpos+model->jnt_qposadr[j],t==mjJNT_FREE?7:t==mjJNT_BALL?4:1);auto*sj=mjs_asJoint(mjs_findElement(spec,mjOBJ_JOINT,String(e["name"]).utf8().get_data()));p["damping"]=sj->damping[0];p["damping_coefficients"]=numbers(sj->damping,mjNPOLY+1);bool scalar_damping=true;for(int k=1;k<=mjNPOLY;++k)scalar_damping=scalar_damping&&sj->damping[k]==0;p["damping_editable"]=scalar_damping;p["frictionloss"]=sj->frictionloss;p["limited"]=bool(model->jnt_limited[j]);p["range"]=numbers(model->jnt_range+2*j,2);p["unit"]=t==mjJNT_HINGE?"rad":t==mjJNT_SLIDE?"m":"position / unit quaternion (read-only)";e["properties"]=p;entities.push_back(e);}
  for(int g=0;g<model->ngeom;++g){Dictionary e,p;e["kind"]="geom";e["name"]=name(model,mjOBJ_GEOM,g);e["parent"]=name(model,mjOBJ_BODY,model->geom_bodyid[g]);p["type"]=model->geom_type[g];Array size=numbers(model->geom_size+3*g,3);if(model->geom_type[g]==mjGEOM_SPHERE)size[1]=0.0;if(model->geom_type[g]==mjGEOM_SPHERE||model->geom_type[g]==mjGEOM_CYLINDER)size[2]=0.0;p["size"]=size;p["pos"]=numbers(model->geom_pos+3*g,3);p["quat"]=numbers(model->geom_quat+4*g,4);p["friction"]=numbers(model->geom_friction+3*g,3);p["contype"]=model->geom_contype[g];p["conaffinity"]=model->geom_conaffinity[g];p["margin"]=model->geom_margin[g];auto*sg=mjs_asGeom(mjs_findElement(spec,mjOBJ_GEOM,String(e["name"]).utf8().get_data()));p["pose_editable"]=!mjs_getFrame(sg->element)&&!std::isfinite(sg->fromto[0]);p["size_editable"]=!std::isfinite(sg->fromto[0]);p["mesh"]=String::utf8(mjs_getString(sg->meshname));p["density"]=sg->density;p["mass"]=std::isfinite(sg->mass)?Variant(sg->mass):Variant("density-derived");e["properties"]=p;entities.push_back(e);}
- for(int a=0;a<model->nu;++a){Dictionary e,p;e["kind"]="actuator";e["name"]=name(model,mjOBJ_ACTUATOR,a);e["parent"]="";String type=drive_kind(model,a);p["type"]=type;p["control"]=data->ctrl[a];p["ctrl_limited"]=bool(model->actuator_ctrllimited[a]);p["ctrl_range"]=numbers(model->actuator_ctrlrange+2*a,2);p["gain_type"]=model->actuator_gaintype[a];p["bias_type"]=model->actuator_biastype[a];p["dynamics_type"]=model->actuator_dyntype[a];p["gear"]=numbers(model->actuator_gear+6*a,6);p["transmission_type"]=model->actuator_trntype[a];p["target_joint"]=model->actuator_trntype[a]==mjTRN_JOINT?name(model,mjOBJ_JOINT,model->actuator_trnid[2*a]):String("N/A (non-joint transmission)");p["kp"]=type=="position-compatible"?Variant(model->actuator_gainprm[mjNGAIN*a]):Variant("N/A");p["kv"]=type!="general/non-PD"?Variant(-model->actuator_biasprm[mjNBIAS*a+2]):Variant("N/A");e["properties"]=p;entities.push_back(e);}
+ for(int a=0;a<model->nactuator;++a){
+  Dictionary e,p;e["kind"]="actuator";e["name"]=name(model,mjOBJ_ACTUATOR,a);e["parent"]="";
+  int c=model->actuator_ctrladr[a],nc=model->actuator_ctrlnum[a],o=model->actuator_outadr[a],no=model->actuator_outnum[a];
+  bool input=c>=0&&c<model->nu&&nc>0;String type=drive_kind(model,a);p["type"]=type;
+  p["control_address"]=c;p["control_count"]=nc;p["output_address"]=o;p["output_count"]=no;
+  p["control"]=input?data->ctrl[c]:0.;p["control_values"]=input?numbers(data->ctrl+c,nc):Array();
+  p["ctrl_limited"]=input&&bool(model->actuator_ctrllimited[c]);p["ctrl_range"]=input?numbers(model->actuator_ctrlrange+2*c,2):Array();
+  p["force_limited"]=bool(model->actuator_forcelimited[a]);p["force_range"]=numbers(model->actuator_forcerange+2*a,2);
+  p["gain_type"]=model->actuator_gaintype[a];p["bias_type"]=model->actuator_biastype[a];p["dynamics_type"]=model->actuator_dyntype[a];
+  p["gain_parameters"]=numbers(model->actuator_gainprm+mjNGAIN*a,mjNGAIN);p["bias_parameters"]=numbers(model->actuator_biasprm+mjNBIAS*a,mjNBIAS);p["dynamics_parameters"]=numbers(model->actuator_dynprm+mjNDYN*a,mjNDYN);
+  p["gear"]=o>=0&&o<model->nout&&no>0?numbers(model->actuator_gear+6*o,6):Array();p["transmission_type"]=model->actuator_trntype[a];
+  int j=model->actuator_trntype[a]==mjTRN_JOINT?model->actuator_trnid[2*a]:-1;
+  p["target_joint"]=j>=0?name(model,mjOBJ_JOINT,j):String("N/A (non-joint transmission)");
+  p["target_joint_type"]=j>=0?String(model->jnt_type[j]==mjJNT_HINGE?"hinge":model->jnt_type[j]==mjJNT_SLIDE?"slide":model->jnt_type[j]==mjJNT_BALL?"ball":"free"):String();
+  p["kp"]=type=="position-compatible"?Variant(model->actuator_gainprm[mjNGAIN*a]):Variant("N/A");p["kv"]=type!="general/non-PD"?Variant(-model->actuator_biasprm[mjNBIAS*a+2]):Variant("N/A");e["properties"]=p;entities.push_back(e);
+ }
  out["entities"]=entities;return out;
 }
 Array MjEditorDocument::collision_stats() const {return gmj_collision_stats(model);}
+Dictionary MjEditorDocument::actuator_markers(const Dictionary &options) const {
+ return gmj_preview_actuator_markers(model,data,options);
+}
 Array MjEditorDocument::geometry() const {
  Array result;if(!model)return result;
  for(int g=0;g<model->ngeom;++g){Dictionary geo;geo["name"]=name(model,mjOBJ_GEOM,g);geo["type"]=model->geom_type[g];geo["transform"]=pose(data->geom_xpos+3*g,data->geom_xmat+9*g);geo["size"]=Vector3(model->geom_size[3*g],model->geom_size[3*g+1],model->geom_size[3*g+2]);geo["color"]=Color(model->geom_rgba[4*g],model->geom_rgba[4*g+1],model->geom_rgba[4*g+2],model->geom_rgba[4*g+3]);

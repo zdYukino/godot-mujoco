@@ -12,6 +12,7 @@ func run() -> void:
 	var model: Resource=load(packed.path)
 	var scene_root:=Node3D.new(); scene_root.name="ShapeGallery"
 	var world:=Builder.create(model); world.name="Runtime"; scene_root.add_child(world); world.owner=scene_root
+	if not world.last_error.is_empty(): printerr(world.last_error); scene_root.free(); quit(1); return
 	world.set_meta("example","One shared MuJoCo space; 7 freejoint rigid bodies. Cone = compiled convex mesh, not native cone or SDF.")
 	var camera:=Camera3D.new(); camera.name="Camera"; camera.position=Vector3(8,6,10); camera.look_at_from_position(camera.position,Vector3(.5,1,0)); scene_root.add_child(camera); camera.owner=scene_root
 	var environment:=WorldEnvironment.new(); environment.name="PolyHavenSky"; environment.environment=Environment.new()
@@ -21,7 +22,11 @@ func run() -> void:
 	scene_root.add_child(environment); environment.owner=scene_root
 	var sun:=DirectionalLight3D.new(); sun.name="Sun"; sun.rotation_degrees=Vector3(-50,-35,0); sun.light_energy=1.3; sun.shadow_enabled=true; scene_root.add_child(sun); sun.owner=scene_root
 	var controls:=Node.new(); controls.name="DisplayControls"; controls.set_script(preload("gallery.gd")); world.add_child(controls); controls.owner=world
-	Builder.attach_extension(scene_root,Builder.attach_viewer(scene_root,world),Builder.attach_extras(scene_root,world),NodePath("DisplayControls"))
+	var provider_paths: Array[NodePath]=[NodePath("DisplayControls")]
+	var viewer := Builder.attach_viewer(scene_root,world)
+	viewer.extension_providers=provider_paths
+	var extras := Builder.attach_extras(scene_root,world)
+	extras.extension_providers=provider_paths
 	for node in scene_root.find_children("*","Node",true,false): node.owner=scene_root
 	var scene:=PackedScene.new()
 	assert((await preload("res://addons/godot_mujoco/model/scene_builder.gd").prepare_tree(scene_root)).is_empty())

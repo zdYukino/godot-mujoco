@@ -52,8 +52,29 @@ struct MjImported {
  uint64_t query_object_id=0; bool query_ray_pickable=true;
  bool whole_model=false; Dictionary initial; uint64_t property_revision=0;
  String author_xml; Dictionary author_definition, committed_definition, runtime_drives;
+ Dictionary actuator_source, actuator_bindings; String actuator_binding_error;
  Transform3D committed_pose; bool has_committed_pose=false;
  std::string prefix;
+ bool canonical=false, document_owner=false;
+ String group_id;
+ // Published with the model. Pending source names never address the old model.
+ std::map<mjtObj,std::map<std::string,std::string>> members, local_members;
+ bool owns(mjtObj kind,const char *name) const {
+  if(!name)return false;
+  if(!canonical)return std::string(name).rfind(prefix,0)==0;
+  auto it=members.find(kind);return it!=members.end()&&it->second.count(name);
+ }
+ std::string resolve(mjtObj kind,const String &label) const {
+  if(!canonical)return prefix+label.utf8().get_data();
+  auto it=local_members.find(kind);if(it==local_members.end())return {};
+  auto found=it->second.find(label.utf8().get_data());return found==it->second.end()?std::string():found->second;
+ }
+ String local_name(mjtObj kind,const char *name) const {
+  if(!name)return {};
+  if(!canonical)return String::utf8(name+prefix.size());
+  auto it=members.find(kind);if(it==members.end())return {};
+  auto found=it->second.find(name);return found==it->second.end()?String():String::utf8(found->second.c_str());
+ }
  ~MjImported() { if(spec) mj_deleteSpec(spec); }
 };
 // One solved manifold point in Godot world coordinates; impulse covers one substep.
@@ -98,7 +119,11 @@ struct MjSpace {
  std::map<uint64_t,MjShape> committed_shapes;
  std::map<uint64_t,MjArea> committed_areas;
  std::shared_ptr<MjAsyncCandidate> candidate;
+ bool canonical=false;
+ Dictionary canonical_definition, committed_canonical_definition;
+ String augmentation_prefix, committed_augmentation_prefix;
  bool paused=false; uint64_t revision=0; String last_error;
+ uint64_t mapping_generation=0, state_generation=0;
  int64_t pending_step_request=0;
  Dictionary born_state, checkpoint; int single_steps=0; bool skip_tick=false;
  bool authored_options=false; mjOption options{};
@@ -122,6 +147,7 @@ Vector3 godot_to_mj(const Vector3 &v);
 Basis mj_to_godot(const Basis &b);
 Basis godot_to_mj(const Basis &b);
 void mj_unsupported(const char *feature);
+Dictionary gmj_actuator_source(const Variant &value, const String &xml, String &error);
 class MjPhysicsServer3D : public PhysicsServer3DExtension {
  GDCLASS(MjPhysicsServer3D, PhysicsServer3DExtension)
 protected:
@@ -135,6 +161,7 @@ public:
  bool scene_reset_author_body(const RID &space, const RID &body);
  void scene_close_authoring(const RID &space);
  RID scene_stage_author_model(const RID &space, const RID &object, const Dictionary &definition);
+ Dictionary scene_stage_author_document(const RID &space, const Dictionary &definition);
  bool scene_stage_author_remove(const RID &space, const RID &object);
  Dictionary scene_async_snapshot(const RID &space);
  bool scene_submit_async(const RID &space, int64_t revision, const Dictionary &result);
@@ -167,6 +194,9 @@ public:
  bool scene_configure_world(const RID &space, const String &xml);
  RID scene_load_xml(const RID &space, const String &xml, const Dictionary &initial, const Dictionary &mesh_options, const String &label, const Transform3D &pose);
  bool scene_set_actuator(const RID &space, const RID &object, const String &name, double value);
+ Dictionary scene_actuator_binding(const RID &space, const RID &object);
+ Dictionary scene_actuator_access(const RID &space, const RID &object, const Dictionary &request);
+ void refresh_actuator_bindings(MjSpace &space);
  bool scene_release_model(const RID &space, const RID &object);
  bool scene_set_query_owner(const RID &space,const RID &object,uint64_t object_id,bool ray_pickable=true);
  int64_t scene_request_control_commit(const RID &space,const RID &object,const Dictionary &preset,int64_t revision);

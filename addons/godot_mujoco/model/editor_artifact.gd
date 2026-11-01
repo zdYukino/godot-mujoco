@@ -1,11 +1,12 @@
 @tool
 extends RefCounted
 ## Portable preview qualification. This helper has no Model/Author dependency.
+const Markers = preload("actuator_markers.gd")
 const SCHEMA := 3
 const MAX_STORAGE_NUMBER_ROUNDS := 32
 # Bump when compilation, preview transforms/materials, validation or generated
 # resource semantics change, even if Godot and MuJoCo versions stay the same.
-const PRODUCER_CONTRACT := 1
+const PRODUCER_CONTRACT := 5
 static var _producer: Dictionary = {}
 
 static func canonical(value: Variant) -> Variant:
@@ -23,6 +24,30 @@ static func canonical(value: Variant) -> Variant:
 static func digest(value: Variant) -> String:
 	return var_to_bytes(canonical(value)).hex_encode().sha256_text()
 
+static func prepare_generated_resource(resource: Resource, fingerprint: String) -> void:
+	# ResourceSaver invents random local:// scene IDs, independently of the file
+	# UID. Independent producers must publish identical bytes at a content key.
+	_assign_generated_ids(resource, fingerprint, "root", {})
+
+static func _assign_generated_ids(value: Variant, fingerprint: String, path: String, visited: Dictionary) -> void:
+	if value is Resource:
+		# This factory only owns fresh generated objects. Existing project/manual
+		# resources and their external graphs retain their original identities.
+		if not value.resource_path.is_empty() or visited.has(value.get_instance_id()): return
+		visited[value.get_instance_id()] = true
+		value.set_scene_unique_id("Generated_" + digest([fingerprint, path]))
+		var properties: Array = value.get_property_list()
+		properties.sort_custom(func(a,b): return str(a.name) < str(b.name))
+		for property in properties:
+			if int(property.usage) & PROPERTY_USAGE_STORAGE:
+				_assign_generated_ids(value.get(property.name), fingerprint, path + "/" + str(property.name), visited)
+	elif value is Array:
+		for index in value.size(): _assign_generated_ids(value[index], fingerprint, path + "/" + str(index), visited)
+	elif value is Dictionary:
+		var keys: Array = value.keys()
+		keys.sort_custom(func(a,b): return digest(a) < digest(b))
+		for key in keys: _assign_generated_ids(value[key], fingerprint, path + "/" + digest(key), visited)
+
 static func producer() -> Dictionary:
 	if _producer.is_empty():
 		# MjWorld's empty constructor/version getter never compile a model.
@@ -33,11 +58,11 @@ static func producer() -> Dictionary:
 	return _producer.duplicate(true)
 
 static func payload(design: Resource) -> Dictionary:
-	return {"entities":design.cached_entities, "geometry":design.cached_geometry, "collision_geometry":design.collision_geometry, "collision_stats":design.collision_stats, "snapshot":design.compiled_snapshot}
+	return {"entities":design.cached_entities, "geometry":design.cached_geometry, "actuator_markers":design.cached_actuator_markers, "collision_geometry":design.collision_geometry, "collision_stats":design.collision_stats, "snapshot":design.compiled_snapshot}
 
 static func result_payload(result: Dictionary) -> Dictionary:
 	var value := {}
-	for key in ["entities", "geometry", "collision_geometry", "collision_stats", "snapshot"]:
+	for key in ["entities", "geometry", "actuator_markers", "collision_geometry", "collision_stats", "snapshot"]:
 		if result.has(key): value[key] = result[key]
 	return value
 
@@ -130,6 +155,7 @@ static func preview_paths(value: Dictionary) -> Array:
 	return result
 
 static func payload_complete(value: Dictionary) -> bool:
+	if not Markers.payload_valid(value.get("actuator_markers")): return false
 	for key in ["entities", "geometry", "collision_geometry", "collision_stats"]:
 		if not value.get(key) is Array: return false
 	if not value.get("snapshot") is Dictionary or not value.snapshot.get("xml") is String or value.snapshot.xml.is_empty(): return false

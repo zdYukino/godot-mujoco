@@ -147,7 +147,7 @@ func inspector_queries() -> void:
 	check(body.get("mjcf/name") == "body" and body.native_reads == 0, "body name getter avoids native fallback lookup")
 	check(joint.get("mjcf/actuators/drive/kp") == 5.0 and joint.get("mjcf/actuators/speed/kv") == 3.0 and joint.native_reads == 0, "actuator-bearing Inspector reads preserve relationships and stay source-only")
 	var layout: Array = joint.get_property_list()
-	check(layout.any(func(field): return field.name == "mjcf/actuators/drive/kp") and layout.any(func(field): return field.name == "mjcf/actuators/speed/kv"), "indexed actuator relationships retain dynamic field layout")
+	check(layout.any(func(field): return field.name == "mjcf/actuators/drive/kp" and not (int(field.usage) & PROPERTY_USAGE_EDITOR)) and layout.any(func(field): return field.name == "mjcf/actuators/speed/kv" and not (int(field.usage) & PROPERTY_USAGE_EDITOR)), "legacy actuator properties remain script-accessible while the aggregate owns Inspector editing")
 	var actuator: Dictionary = Xml.section(design.tree, "actuator").children[0]
 	actuator.attrs.kp = "11"
 	check(joint.get("mjcf/actuators/drive/kp") == 11.0, "direct same-revision actuator writes update Inspector")

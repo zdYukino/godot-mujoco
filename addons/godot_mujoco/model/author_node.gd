@@ -1,6 +1,7 @@
 @tool
 extends Node3D
 const Xml = preload("author_xml.gd")
+const ActuatorFields = preload("actuator_fields.gd")
 @export_storage var entity_id := ""
 var synchronizing := false
 var displayed_transform := Transform3D.IDENTITY
@@ -19,6 +20,10 @@ func author_model() -> Node:
 		if node.has_method("apply_author_command"): return node
 		node = node.get_parent()
 	return null
+
+func author_document_host() -> Node:
+	var model := author_model()
+	return model.author_document_host() if model and model.has_method("author_document_host") else model
 
 func _ready() -> void:
 	set_notify_local_transform(Engine.is_editor_hint())
@@ -50,7 +55,8 @@ func _notification(what: int) -> void:
 func item() -> Dictionary:
 	if not _read_snapshot.is_empty(): return _read_snapshot.by_id.get(entity_id, {}).duplicate(true)
 	var model := author_model()
-	return model.design.entity(entity_id) if model and model.get("design") else {}
+	if not model or not model.get("design"): return {}
+	return model.author_scope_snapshot().get("by_id", {}).get(entity_id, {}).duplicate(true) if model.has_method("author_scope_snapshot") else model.design.entity(entity_id)
 
 func property(name: String, type: int, hint := PROPERTY_HINT_NONE, hint_string := "", readonly := false) -> Dictionary:
 	return {"name":"mjcf/" + name, "type":type, "hint":hint, "hint_string":hint_string, "usage":PROPERTY_USAGE_EDITOR | (PROPERTY_USAGE_READ_ONLY if readonly else 0)}
@@ -98,8 +104,12 @@ func _get_property_list() -> Array[Dictionary]:
 			if type == "ball": fields.append(property("initial_orientation", TYPE_QUATERNION))
 			for actuator in joint_actuators():
 				var prefix: String = "actuators/" + str(actuator.attrs.get("name",actuator.tag)) + "/"
-				fields.append(property(prefix + "name", TYPE_STRING, PROPERTY_HINT_NONE, "", true))
-				for parameter in actuator_parameters(actuator): fields.append(property(prefix + parameter, TYPE_FLOAT))
+				var hidden := property(prefix + "name", TYPE_STRING, PROPERTY_HINT_NONE, "", true)
+				hidden.usage = PROPERTY_USAGE_NONE
+				fields.append(hidden)
+				for parameter in actuator_parameters(actuator):
+					hidden = property(prefix + parameter, TYPE_FLOAT); hidden.usage = PROPERTY_USAGE_NONE
+					fields.append(hidden)
 	fields.append(property("source_pose_editable", TYPE_BOOL, PROPERTY_HINT_NONE, "", true))
 	return fields
 
@@ -107,6 +117,9 @@ func joint_actuators() -> Array:
 	var model := author_model()
 	if not model or not model.design: return []
 	if not _read_snapshot.is_empty(): return _read_snapshot.actuators_by_joint.get(_read_snapshot.names.get(entity_id, ""), []).duplicate(true)
+	if model.has_method("author_scope_snapshot"):
+		var snapshot: Dictionary = model.author_scope_snapshot()
+		return snapshot.actuators_by_joint.get(snapshot.names.get(entity_id, ""), []).duplicate(true)
 	return model.design.joint_actuators(entity_id)
 
 func actuator_parameters(actuator: Dictionary) -> Array:
@@ -135,14 +148,24 @@ func _get(property_name: StringName) -> Variant:
 	if not model or not model.get("design"): return null
 	# This private getter returns scalar/value fields, so it can read the frozen
 	# stage directly. Public item() still returns an independently mutable copy.
-	var snapshot: Dictionary = _read_snapshot if not _read_snapshot.is_empty() else model.design.entity_snapshot()
+	var snapshot: Dictionary = _read_snapshot if not _read_snapshot.is_empty() else model.author_scope_snapshot() if model.has_method("author_scope_snapshot") else model.design.entity_snapshot()
 	var entity: Dictionary = snapshot.by_id.get(entity_id, {})
 	if entity.is_empty(): return null
 	var attrs: Dictionary = entity.attrs
 	if key.begins_with("actuators/"):
 		var parts := key.split("/")
-		var actuator: Dictionary = joint_actuators().filter(func(a):return a.attrs.get("name",a.tag)==parts[1])[0]
-		return actuator.attrs.get("name", actuator.tag) if parts[2] == "name" else float(actuator.attrs.get(parts[2], "0"))
+		if parts.size() != 3: return null
+		for actuator in snapshot.actuators_by_joint.get(snapshot.names.get(entity_id, ""), []):
+			if actuator.attrs.get("name", actuator.tag) != parts[1]: continue
+			if parts[2] == "name": return actuator.attrs.get("name", actuator.tag)
+			# Keep explicit legacy reads source-only. Missing gains use the same
+			# qualified effective adapter as the collection, including pending nil.
+			if actuator.attrs.has(parts[2]):
+				var numbers := Xml.numbers(str(actuator.attrs[parts[2]]))
+				return numbers[0] if not numbers.is_empty() else null
+			var detail := ActuatorFields.detail(model, str(actuator.id), snapshot, ActuatorFields.native_index(model))
+			return detail.get("fields", {}).get(parts[2], {}).get("value")
+		return null
 	match key:
 		"name": return entity.name
 		"source_pose_editable": return entity.pose_editable

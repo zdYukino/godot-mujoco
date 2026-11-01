@@ -103,6 +103,16 @@ static func ensure_names(tree: Dictionary) -> void:
 	for asset in section(tree,"asset").get("children",[]):
 		if asset.tag in ["mesh","texture","hfield","skin"] and str(asset.attrs.get("name","")).is_empty() and not str(asset.attrs.get("file","")).is_empty():
 			asset.attrs.name = str(asset.attrs.file).get_file().get_basename()
+	# Actuators need persistent names for source-ID -> native-name control mapping.
+	var actuator_names := {}
+	var actuator_records: Array = section(tree, "actuator").get("children", [])
+	for actuator in actuator_records:
+		if actuator.has("attrs") and not str(actuator.attrs.get("name", "")).is_empty(): actuator_names[str(actuator.attrs.name)] = true
+	for actuator in actuator_records:
+		if not actuator.has("attrs") or not str(actuator.attrs.get("name", "")).is_empty(): continue
+		var label := "actuator_" + str(actuator.id).left(10)
+		while actuator_names.has(label): label += "_"
+		actuator.attrs.name = label; actuator_names[label] = true
 	var used := {}
 	var world := section(tree, "worldbody")
 	if world.is_empty(): return

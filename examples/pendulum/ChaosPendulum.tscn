@@ -11,39 +11,79 @@
 [ext_resource type="Script" path="res://addons/godot_mujoco/viewer/runtime_viewer.gd" id="viewer_component"]
 [ext_resource type="Script" path="res://addons/godot_mujoco/viewer/godot_extras.gd" id="extras_component"]
 
-[ext_resource type="Script" path="res://addons/godot_mujoco/viewer/extension_binding.gd" id="viewer_extension"]
 
 [sub_resource type="Resource" id="Resource_ry73h"]
 script = ExtResource("2_cgy83")
+dependencies = {}
 document_id = "be240e912428c57e41fe520b855f6f95"
+format_version = 1
+groups = {
+"example_42a9ae4aa66aa710844db211": {
+"actuator_ids": [],
+"asset_ids": [],
+"entity_ids": ["5ce8672f987ed3c4008418e020cdd56b", "340ef7eb1f083e80756c2e2a0682d6f0", "02f51db6df350f83b966abd78c9b4763", "4e72c625b6e3a5e25eb9dfebafa7060b", "09829720ae5e8c48633f6277d9289a53", "c93e4ff8e1a7d7b9d3d2aed6829884a0", "b59c347a73886d3887664c2f3d501d46", "82154a4ae6230a8403cff5268fe2f436", "90f1cfa229e3d093bc0226cd2af9972c"],
+"frame_id": "5ce8672f987ed3c4008418e020cdd56b",
+"id": "example_42a9ae4aa66aa710844db211",
+"label": "Model",
+"local_names": {
+"02f51db6df350f83b966abd78c9b4763": "shoulder",
+"09829720ae5e8c48633f6277d9289a53": "lower",
+"340ef7eb1f083e80756c2e2a0682d6f0": "upper",
+"4e72c625b6e3a5e25eb9dfebafa7060b": "upper_rod",
+"82154a4ae6230a8403cff5268fe2f436": "shoulder_pos",
+"90f1cfa229e3d093bc0226cd2af9972c": "elbow_pos",
+"b59c347a73886d3887664c2f3d501d46": "lower_rod",
+"c93e4ff8e1a7d7b9d3d2aed6829884a0": "elbow"
+},
+"placement": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0),
+"provenance": {},
+"root_ids": ["340ef7eb1f083e80756c2e2a0682d6f0"],
+"source_document_id": "26f04041796c20fc1837087cb7b3474b"
+}
+}
+initial_controls = {}
+initial_pose = {
+"02f51db6df350f83b966abd78c9b4763": [3.1],
+"c93e4ff8e1a7d7b9d3d2aed6829884a0": [0.2]
+}
+mesh_options = {}
+provenance = {
+&"example_upgrade": {
+"fork_proof": {
+"matched_content": 0,
+"matched_ids": 8,
+"source_documents": ["26f04041796c20fc1837087cb7b3474b"],
+"verified_archive": ""
+},
+"world_document_id": "be240e912428c57e41fe520b855f6f95"
+},
+&"imports": {
+"example_42a9ae4aa66aa710844db211": {
+"document_id": "26f04041796c20fc1837087cb7b3474b",
+"provenance": {}
+}
+}
+}
+revision = 1
 tree = {
 "attrs": {
 "model": "double_pendulum"
 },
 "children": [{
-"tag": "#text",
-"text": "
-  "
-}, {
-"attrs": {
-"gravity": "0 0 -9.81",
-"timestep": "0.005"
-},
-"children": [],
-"id": "11481efb1a33c276b841eb0dd466ff97",
-"tag": "option"
-}, {
-"tag": "#text",
-"text": "
-  "
-}, {
 "attrs": {},
+"children": [{
+"attrs": {
+&"name": "frame_5ce8672f98",
+&"pos": "0.0 0.0 0.0",
+&"quat": "1.0 0.0 0.0 0.0"
+},
 "children": [{
 "tag": "#text",
 "text": "
     "
 }, {
 "attrs": {
+&"childclass": "group_example_42a9ae4aa66aa710844db211_main",
 "name": "upper",
 "pos": "0 0 1.5"
 },
@@ -133,8 +173,27 @@ tree = {
 "text": "
   "
 }],
-"id": "ac5aa6beae6da7b5304b75a5b84322cf",
+"id": "5ce8672f987ed3c4008418e020cdd56b",
+"tag": "frame"
+}],
+"id": "6a9ade6ec8a07a71f0c1bb6a7a0ada33",
 "tag": "worldbody"
+}, {
+"attrs": {
+"gravity": "0 0 -9.81",
+"timestep": "0.005"
+},
+"children": [],
+"id": "11481efb1a33c276b841eb0dd466ff97",
+"tag": "option"
+}, {
+"tag": "#text",
+"text": "
+  "
+}, {
+"tag": "#text",
+"text": "
+  "
 }, {
 "tag": "#text",
 "text": "
@@ -170,15 +229,23 @@ tree = {
 "text": "
   "
 }],
-"id": "ce3b619e8f5c3c7ad4974c0d555ca4ec",
+"id": "69a8604ed53eda4c5c5df1795619d306",
 "tag": "sensor"
+}, {
+"attrs": {},
+"children": [{
+"attrs": {
+&"class": "group_example_42a9ae4aa66aa710844db211_main"
+},
+"children": [],
+"id": "50c582f2d6203bfd9c5b8b118e321d4d",
+"tag": "default"
+}],
+"id": "7f1ba50d4a73742ea67cc749d6cab801",
+"tag": "default"
 }],
 "id": "8e64ba323eb351b6217f394977803817",
 "tag": "mujoco"
-}
-initial_pose = {
-"02f51db6df350f83b966abd78c9b4763": [3.1],
-"c93e4ff8e1a7d7b9d3d2aed6829884a0": [0.2]
 }
 
 [sub_resource type="StandardMaterial3D" id="MatPivot"]
@@ -187,365 +254,6 @@ albedo_color = Color(0.85, 0.85, 0.9, 1)
 [sub_resource type="SphereMesh" id="Tip"]
 radius = 0.05
 height = 0.1
-
-[sub_resource type="Resource" id="Resource_b51wq"]
-script = ExtResource("2_cgy83")
-document_id = "26f04041796c20fc1837087cb7b3474b"
-tree = {
-"attrs": {
-"model": "double_pendulum"
-},
-"children": [{
-"tag": "#text",
-"text": "
-  "
-}, {
-"attrs": {
-"gravity": "0 0 -9.81",
-"timestep": "0.005"
-},
-"children": [],
-"id": "11481efb1a33c276b841eb0dd466ff97",
-"tag": "option"
-}, {
-"tag": "#text",
-"text": "
-  "
-}, {
-"attrs": {},
-"children": [{
-"tag": "#text",
-"text": "
-    "
-}, {
-"attrs": {
-"name": "upper",
-"pos": "0 0 1.5"
-},
-"children": [{
-"tag": "#text",
-"text": "
-      "
-}, {
-"attrs": {
-"axis": "0 1 0",
-"name": "shoulder",
-"type": "hinge"
-},
-"children": [],
-"id": "02f51db6df350f83b966abd78c9b4763",
-"tag": "joint"
-}, {
-"tag": "#text",
-"text": "
-      "
-}, {
-"attrs": {
-"density": "1000",
-"name": "upper_rod",
-&"pos": "0.0 0.0 -0.25",
-&"quat": "0.0 0.0 1.0 0.0",
-"size": "0.03 0.25",
-"type": "capsule"
-},
-"children": [],
-"id": "4e72c625b6e3a5e25eb9dfebafa7060b",
-"tag": "geom"
-}, {
-"tag": "#text",
-"text": "
-      "
-}, {
-"attrs": {
-"name": "lower",
-"pos": "0 0 -0.5"
-},
-"children": [{
-"tag": "#text",
-"text": "
-        "
-}, {
-"attrs": {
-"axis": "0 1 0",
-"name": "elbow",
-"type": "hinge"
-},
-"children": [],
-"id": "c93e4ff8e1a7d7b9d3d2aed6829884a0",
-"tag": "joint"
-}, {
-"tag": "#text",
-"text": "
-        "
-}, {
-"attrs": {
-"density": "1000",
-"name": "lower_rod",
-&"pos": "0.0 0.0 -0.25",
-&"quat": "0.0 0.0 1.0 0.0",
-"size": "0.03 0.25",
-"type": "capsule"
-},
-"children": [],
-"id": "b59c347a73886d3887664c2f3d501d46",
-"tag": "geom"
-}, {
-"tag": "#text",
-"text": "
-      "
-}],
-"id": "09829720ae5e8c48633f6277d9289a53",
-"tag": "body"
-}, {
-"tag": "#text",
-"text": "
-    "
-}],
-"id": "340ef7eb1f083e80756c2e2a0682d6f0",
-"tag": "body"
-}, {
-"tag": "#text",
-"text": "
-  "
-}],
-"id": "ac5aa6beae6da7b5304b75a5b84322cf",
-"tag": "worldbody"
-}, {
-"tag": "#text",
-"text": "
-  "
-}, {
-"attrs": {},
-"children": [{
-"tag": "#text",
-"text": "
-    "
-}, {
-"attrs": {
-"joint": "shoulder",
-"name": "shoulder_pos"
-},
-"children": [],
-"id": "82154a4ae6230a8403cff5268fe2f436",
-"tag": "jointpos"
-}, {
-"tag": "#text",
-"text": "
-    "
-}, {
-"attrs": {
-"joint": "elbow",
-"name": "elbow_pos"
-},
-"children": [],
-"id": "90f1cfa229e3d093bc0226cd2af9972c",
-"tag": "jointpos"
-}, {
-"tag": "#text",
-"text": "
-  "
-}],
-"id": "ce3b619e8f5c3c7ad4974c0d555ca4ec",
-"tag": "sensor"
-}],
-"id": "8e64ba323eb351b6217f394977803817",
-"tag": "mujoco"
-}
-initial_pose = {
-"02f51db6df350f83b966abd78c9b4763": [3.1],
-"c93e4ff8e1a7d7b9d3d2aed6829884a0": [0.2]
-}
-validated_revision = 0
-cached_entities = [{
-"kind": "body",
-"name": "world",
-"parent": "",
-"properties": {
-"compiler_inertia_policy": "automatic",
-"explicit_inertia": false,
-"inertia": [0.0, 0.0, 0.0],
-"inertia_mode": "automatic",
-"ipos": [0.0, 0.0, 0.0],
-"iquat": [1.0, 0.0, 0.0, 0.0],
-"mass": 0.0,
-"pos": [0.0, 0.0, 0.0],
-"pose_editable": true,
-"preview_transform": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0),
-"quat": [1.0, 0.0, 0.0, 0.0]
-}
-}, {
-"kind": "body",
-"name": "upper",
-"parent": "world",
-"properties": {
-"compiler_inertia_policy": "automatic",
-"explicit_inertia": false,
-"inertia": [0.037515988407299763, 0.037515988407299763, 0.0006768875531424568],
-"inertia_mode": "automatic",
-"ipos": [0.0, 0.0, -0.25],
-"iquat": [0.0, 0.0, 1.0, 0.0],
-"mass": 1.5268140296446395,
-"pos": [0.0, 0.0, 1.5],
-"pose_editable": true,
-"preview_transform": Transform3D(-0.99913514, 0.041580662, 0, -0.041580662, -0.99913514, 0, 0, 0, 1, 0, 1.5, 0),
-"quat": [1.0, 0.0, 0.0, 0.0]
-}
-}, {
-"kind": "body",
-"name": "lower",
-"parent": "upper",
-"properties": {
-"compiler_inertia_policy": "automatic",
-"explicit_inertia": false,
-"inertia": [0.037515988407299763, 0.037515988407299763, 0.0006768875531424568],
-"inertia_mode": "automatic",
-"ipos": [0.0, 0.0, -0.25],
-"iquat": [0.0, 0.0, 1.0, 0.0],
-"mass": 1.5268140296446395,
-"pos": [0.0, 0.0, -0.5],
-"pose_editable": true,
-"preview_transform": Transform3D(-0.98747975, -0.15774569, 0, 0.15774569, -0.98747975, 0, 0, 0, 1, -0.020790331, 1.9995676, 0),
-"quat": [1.0, 0.0, 0.0, 0.0]
-}
-}, {
-"kind": "joint",
-"name": "shoulder",
-"parent": "upper",
-"properties": {
-"axis": [0.0, 1.0, 0.0],
-"damping": 0.0,
-"damping_coefficients": [0.0, 0.0, 0.0],
-"damping_editable": true,
-"frictionloss": 0.0,
-"limited": false,
-"pos": [0.0, 0.0, 0.0],
-"qpos": [3.1],
-"range": [0.0, 0.0],
-"type": "hinge",
-"unit": "rad"
-}
-}, {
-"kind": "joint",
-"name": "elbow",
-"parent": "lower",
-"properties": {
-"axis": [0.0, 1.0, 0.0],
-"damping": 0.0,
-"damping_coefficients": [0.0, 0.0, 0.0],
-"damping_editable": true,
-"frictionloss": 0.0,
-"limited": false,
-"pos": [0.0, 0.0, 0.0],
-"qpos": [0.2],
-"range": [0.0, 0.0],
-"type": "hinge",
-"unit": "rad"
-}
-}, {
-"kind": "geom",
-"name": "upper_rod",
-"parent": "upper",
-"properties": {
-"conaffinity": 1,
-"contype": 1,
-"density": 1000.0,
-"friction": [1.0, 0.005, 0.0001],
-"margin": 0.0,
-"mass": "density-derived",
-"mesh": "",
-"pos": [0.0, 0.0, -0.25],
-"pose_editable": true,
-"quat": [0.0, 0.0, 1.0, 0.0],
-"size": [0.03, 0.25, 0.0],
-"size_editable": true,
-"type": 3
-}
-}, {
-"kind": "geom",
-"name": "lower_rod",
-"parent": "lower",
-"properties": {
-"conaffinity": 1,
-"contype": 1,
-"density": 1000.0,
-"friction": [1.0, 0.005, 0.0001],
-"margin": 0.0,
-"mass": "density-derived",
-"mesh": "",
-"pos": [0.0, 0.0, -0.25],
-"pose_editable": true,
-"quat": [0.0, 0.0, 1.0, 0.0],
-"size": [0.03, 0.25, 0.0],
-"size_editable": true,
-"type": 3
-}
-}]
-cached_geometry = [{
-"color": Color(0.5, 0.5, 0.5, 1),
-&"mesh_path": "res://mujoco_models/visual_cache/5a17c47ebe74bbd4eac6ef545184ff932ff21eaa6517d1e40052f83fd4b92b44.res",
-"name": "upper_rod",
-"size": Vector3(0.03, 0.25, 0),
-"transform": Transform3D(0.99913514, -0.041580662, 0, 0.041580662, 0.99913514, 0, 0, 0, 1, -0.0103951655, 1.7497838, 0),
-"type": 3
-}, {
-"color": Color(0.5, 0.5, 0.5, 1),
-&"mesh_path": "res://mujoco_models/visual_cache/5a17c47ebe74bbd4eac6ef545184ff932ff21eaa6517d1e40052f83fd4b92b44.res",
-"name": "lower_rod",
-"size": Vector3(0.03, 0.25, 0),
-"transform": Transform3D(0.98747975, 0.15774569, 0, -0.15774569, 0.98747975, 0, 0, 0, 1, 0.018646093, 2.2464375, 0),
-"type": 3
-}]
-collision_geometry = [{
-"color": Color(0.5, 0.5, 0.5, 1),
-&"mesh_path": "res://mujoco_models/visual_cache/5a17c47ebe74bbd4eac6ef545184ff932ff21eaa6517d1e40052f83fd4b92b44.res",
-"name": "upper_rod",
-"preview_kind": "analytic_boundary",
-"size": Vector3(0.03, 0.25, 0),
-"transform": Transform3D(0.99913514, -0.041580662, 0, 0.041580662, 0.99913514, 0, 0, 0, 1, -0.0103951655, 1.7497838, 0),
-"type": 3
-}, {
-"color": Color(0.5, 0.5, 0.5, 1),
-&"mesh_path": "res://mujoco_models/visual_cache/5a17c47ebe74bbd4eac6ef545184ff932ff21eaa6517d1e40052f83fd4b92b44.res",
-"name": "lower_rod",
-"preview_kind": "analytic_boundary",
-"size": Vector3(0.03, 0.25, 0),
-"transform": Transform3D(0.98747975, 0.15774569, 0, -0.15774569, 0.98747975, 0, 0, 0, 1, 0.018646093, 2.2464375, 0),
-"type": 3
-}]
-compiled_snapshot = {
-"format": 1,
-"source": "",
-"state": {
-"act": [],
-"ctrl": [],
-"integration": [0.0, 3.1, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-"qpos": [3.1, 0.2],
-"qvel": [0.0, 0.0],
-"time": 0.0
-},
-"xml": "<mujoco model=\"double_pendulum\">
-  <compiler angle=\"radian\"/>
-
-  <option timestep=\"0.005\"/>
-
-  <worldbody>
-    <body name=\"upper\" pos=\"0 0 1.5\">
-      <joint name=\"shoulder\" axis=\"0 1 0\"/>
-      <geom name=\"upper_rod\" size=\"0.03 0.25\" pos=\"0 0 -0.25\" quat=\"0 0 1 0\" type=\"capsule\"/>
-      <body name=\"lower\" pos=\"0 0 -0.5\">
-        <joint name=\"elbow\" axis=\"0 1 0\"/>
-        <geom name=\"lower_rod\" size=\"0.03 0.25\" pos=\"0 0 -0.25\" quat=\"0 0 1 0\" type=\"capsule\"/>
-      </body>
-    </body>
-  </worldbody>
-
-  <sensor>
-    <jointpos joint=\"shoulder\" name=\"shoulder_pos\"/>
-    <jointpos joint=\"elbow\" name=\"elbow_pos\"/>
-  </sensor>
-</mujoco>
-"
-}
 
 [sub_resource type="StandardMaterial3D" id="MatUpper"]
 albedo_color = Color(0.2, 0.6, 1, 1)
@@ -563,6 +271,8 @@ emission = Color(0.4, 0.04, 0.04, 1)
 [node name="Runtime" type="Node3D" parent="."]
 script = ExtResource("1")
 world_design = SubResource("Resource_ry73h")
+canonical_authoring = true
+design_instance_id = "example_world_52756e74696d65"
 
 [node name="Camera3D" type="Camera3D" parent="Runtime" unique_id=1705092562]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 2.8)
@@ -590,7 +300,8 @@ text = "Starting..."
 
 [node name="Model" type="Node3D" parent="Runtime" unique_id=365974887]
 script = ExtResource("3_kd5qk")
-design = SubResource("Resource_b51wq")
+group_id = "example_42a9ae4aa66aa710844db211"
+design_instance_id = "example_instance_42a9ae4aa66aa710844db211"
 
 [node name="upper" type="Node3D" parent="Runtime/Model" unique_id=89578237]
 transform = Transform3D(-0.99913514, 0.041580662, 0, -0.041580662, -0.99913514, 0, 0, 0, 1, 0, 1.5, 0)
@@ -639,13 +350,9 @@ mesh = SubResource("Tip")
 [node name="RuntimeViewer" type="CanvasLayer" parent="." node_paths=PackedStringArray("world")]
 script = ExtResource("viewer_component")
 world = NodePath("../Runtime")
-
-[node name="ExtensionBinding" type="Node" parent="." node_paths=PackedStringArray("viewer", "extras")]
-script = ExtResource("viewer_extension")
-viewer = NodePath("../RuntimeViewer")
-extras = NodePath("../GodotExtras")
-provider_path = NodePath(".")
+extension_providers = Array[NodePath]([NodePath(".")])
 
 [node name="GodotExtras" type="CanvasLayer" parent="." node_paths=PackedStringArray("world")]
 script = ExtResource("extras_component")
 world = NodePath("../Runtime")
+extension_providers = Array[NodePath]([NodePath(".")])

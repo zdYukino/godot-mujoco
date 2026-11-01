@@ -40,10 +40,11 @@ public:
  Dictionary snapshot() const;
  Dictionary asset_manifest() const;
  bool edit(const Dictionary &command);
- String control_signature() const;
- Dictionary preset_candidate(const Dictionary &preset) const;
+ String control_signature(const Dictionary &scope=Dictionary()) const;
+ Dictionary preset_candidate(const Dictionary &preset,const Dictionary &scope=Dictionary()) const;
  Dictionary inspect() const;
  Array geometry() const;
+ Dictionary actuator_markers(const Dictionary &options=Dictionary()) const;
  Array collision_preview(double slice_fraction=.33,int resolution=65) const;
  void set_paused(bool value);
  bool is_paused() const { return paused; }

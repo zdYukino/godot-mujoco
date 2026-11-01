@@ -4,6 +4,7 @@
 // Adapted from MuJoCo 3.16 simulate; see UPSTREAM.md. No independent physics
 // loop.
 #include "mj_runtime_viewer.h"
+#include "../mj_actuator_projection.h"
 #include "../physics/mj_dictionary_compat.h"
 #include "../physics/mj_options.h"
 #include "../physics/mj_physics_server.h"
@@ -55,16 +56,6 @@ template <class T> PackedByteArray packed(const T *src, int64_t count) {
   if (count)
     std::memcpy(b.ptrw(), src, count * sizeof(T));
   return b;
-}
-Vector3 vector(const float *p) {
-  return mj_to_godot(Vector3(p[0], p[1], p[2]));
-}
-Basis matrix(const float *p) {
-  Basis b;
-  for (int r = 0; r < 3; r++)
-    for (int c = 0; c < 3; c++)
-      b[r][c] = p[3 * r + c];
-  return mj_to_godot(b);
 }
 void sync_bodies(MjPhysicsServer3D &server, MjSpace &s) {
   for (auto &e : server.bodies)
@@ -237,7 +228,7 @@ Dictionary catalog(MjSpace &s, const String &backend) {
     bool ok =
         flag_supported(i, m) &&
         (backend == "native" || (i != mjVIS_CONVEXHULL && i != mjVIS_TEXTURE &&
-                                 i != mjVIS_ACTIVATION && i != mjVIS_ISLAND &&
+                                 i != mjVIS_ISLAND &&
                                  i != mjVIS_TRANSPARENT && i != mjVIS_PERTOBJ));
     x["supported"] = ok;
     x["reason"] = ok ? String()
@@ -712,6 +703,7 @@ String gmj_viewer_restore_snapshot(MjSpace &s) {
   v->cancel(s);
   mj_setState(s.model, s.data, v->snapshot.data(), mjSTATE_INTEGRATION);
   mj_forward(s.model, s.data);
+  ++s.state_generation;
   s.accumulator = 0;
   return {};
 }
@@ -1153,6 +1145,7 @@ void MjPhysicsServer3D::process_viewer_commands() {
           mj_setState(m, d, v->history.data() + size_t(i) * v->state_size,
                       mjSTATE_INTEGRATION);
           mj_forward(m, d);
+          ++s->state_generation;
           sync_bodies(*this, *s);
         }
         return {};
@@ -1168,6 +1161,7 @@ void MjPhysicsServer3D::process_viewer_commands() {
           v->cancel(*s);
           mj_resetDataKeyframe(m, d, key);
           mj_forward(m, d);
+          ++s->state_generation;
           sync_bodies(*this, *s);
           v->add_history(*s);
         }
@@ -1270,7 +1264,7 @@ void MjPhysicsServer3D::process_viewer_commands() {
           return "Invalid flag";
         if (!v->native_backend &&
             (!vis || i == mjVIS_CONVEXHULL || i == mjVIS_TEXTURE ||
-             i == mjVIS_ACTIVATION || i == mjVIS_ISLAND ||
+             i == mjVIS_ISLAND ||
              i == mjVIS_TRANSPARENT || i == mjVIS_PERTOBJ))
           return "MuJoCo surface effect unavailable in Godot renderer";
         if (vis && !flag_supported(i, m))
@@ -1359,6 +1353,7 @@ void MjPhysicsServer3D::process_viewer_commands() {
         v->cancel(*s);
         mj_setState(m, d, v->snapshot.data(), mjSTATE_INTEGRATION);
         mj_forward(m, d);
+        ++s->state_generation;
         sync_bodies(*this, *s);
         return {};
       }
@@ -1587,8 +1582,8 @@ Dictionary MjPhysicsServer3D::scene_viewer_frame(const RID &rid, int64_t known,
   out["num_threads"] = v->num_threads;
   out["pause_update"] = v->pause_update;
   out["settings"] = settings(*v);
-  Vector3 forward = vector(cam.forward).normalized(),
-          up = vector(cam.up).normalized(),
+  Vector3 forward = gmj_native_vector(cam.forward).normalized(),
+          up = gmj_native_vector(cam.up).normalized(),
           right = forward.cross(up).normalized();
   Basis basis;
   basis.set_column(0, right);
@@ -1602,7 +1597,7 @@ Dictionary MjPhysicsServer3D::scene_viewer_frame(const RID &rid, int64_t known,
         object_name(v->model, mjOBJ_CAMERA, v->camera.fixedcamid);
   if (v->camera.type == mjCAMERA_TRACKING)
     camera["target"] = object_name(v->model, mjOBJ_BODY, v->camera.trackbodyid);
-  camera["transform"] = Transform3D(basis, vector(cam.pos));
+  camera["transform"] = Transform3D(basis, gmj_native_vector(cam.pos));
   camera["orthographic"] = bool(cam.orthographic);
   camera["near"] = double(cam.frustum_near);
   camera["far"] = double(cam.frustum_far);
@@ -1654,25 +1649,28 @@ Dictionary MjPhysicsServer3D::scene_viewer_frame(const RID &rid, int64_t known,
   stats["fwdinv"] = fwdinv;
   out["stats"] = stats;
   PackedInt32Array visible;
-  Array decorations;
+  Array decorations, actuator_markers;
   bool godot = String(opts.get("backend", String("godot"))) == "godot";
   for (int i = 0; i < scene.ngeom; i++) {
     auto &g = scene.geoms[i];
     if (g.objtype == mjOBJ_GEOM && g.objid >= 0)
       visible.append(g.objid);
+    // Route every native actuator decoration (including retained families) before
+    // the legacy diagnostic pool can allocate per-record SceneTree nodes.
+    if (gmj_actuator_decoration(g)) {
+      actuator_markers.append(gmj_native_decoration(v->model, g, i));
+      continue;
+    }
     if (godot && ((g.objtype != mjOBJ_GEOM) || (g.label[0]))) {
-      Dictionary x;
-      x["type"] = g.type;
-      x["transform"] = Transform3D(matrix(g.mat), vector(g.pos));
-      x["size"] = Vector3(g.size[0], g.size[1], g.size[2]);
-      x["color"] = Color(g.rgba[0], g.rgba[1], g.rgba[2], g.rgba[3]);
-      x["label"] = String::utf8(g.label);
-      x["model_geom"] = g.objtype == mjOBJ_GEOM;
-      decorations.append(x);
+      decorations.append(gmj_native_decoration(v->model, g, i));
     }
   }
   out["visible_geoms"] = visible;
   out["decorations"] = decorations;
+  out["actuator_markers"] = actuator_markers;
+  out["actuator_marker_coordinates"] = "godot";
+  out["actuator_marker_space"] = "physics_global";
+  out["actuator_marker_category_mask"] = int(mjCAT_ALL);
   if (known != int64_t(s->revision))
     out["catalog"] = catalog(*s, opts.get("backend", String("godot")));
   if (bool(opts.get("inspect", false)))
