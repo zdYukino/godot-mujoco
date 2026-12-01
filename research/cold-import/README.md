@@ -1,8 +1,8 @@
 # Isolated Godot 4.7.2 .NET cold-import lifecycle research
 
-This branch starts from project commit `c8d0286ce2c882c863c2b2a82f74b47629a10d29`.
-It does not change main, original model assets, or the existing official engine.
-Experimental builds are not approved release binaries or a replacement baseline.
+The original experiment used project commit `c8d0286ce2c882c863c2b2a82f74b47629a10d29`.
+This directory records the frozen source, patch, and Linux verification of the
+isolated Godot 4.7.2 .NET editor builds.
 
 ## Source and candidate
 
@@ -28,6 +28,18 @@ callbacks whose target was destroyed. This does not drain unrelated work inside
 a destructor, force exit, weaken import checks, insert sleeps, or warm caches.
 The lifetime-specific owner also distinguishes a stale callback from a later
 new documentation owner; a bare global null check would not.
+
+## Candidate verification
+
+On 2026-12-01 the frozen patch in `116ee57` passed all 150 historical cold
+imports on Linux x86_64. The two unpatched controls each had 18 SIGSEGV exits
+in 30 trials. Project snapshot `7993134` passed all nine example imports
+across the three engines and the independent C# build.
+[Verification report](verification/116ee57/report.md) ·
+[Per-run logs and results](verification/116ee57/evidence.tar.gz)
+
+`preliminary-evidence.json` records the initial control runs before the
+candidate editor was built.
 
 ## Reproduction and controls
 
