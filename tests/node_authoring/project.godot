@@ -3,5 +3,8 @@ config_version=5
 [application]
 config/name="MJCF node authoring acceptance"
 
+[editor]
+run/main_run_args="--audio-driver Dummy"
+
 [rendering]
 renderer/rendering_method="gl_compatibility"
