@@ -3,6 +3,7 @@ const Author = preload("res://addons/godot_mujoco/model/author_resource.gd")
 const Commands = preload("res://addons/godot_mujoco/model/author_commands.gd")
 const Xml = preload("res://addons/godot_mujoco/model/author_xml.gd")
 const Model = preload("res://addons/godot_mujoco/model/model_instance.gd")
+const World = preload("res://addons/godot_mujoco/model/runtime_world.gd")
 const Scene = preload("res://addons/godot_mujoco/model/author_scene.gd")
 const Builder = preload("res://addons/godot_mujoco/model/author_builder.gd")
 
@@ -147,7 +148,7 @@ func inspector_queries() -> void:
 	check(body.get("mjcf/name") == "body" and body.native_reads == 0, "body name getter avoids native fallback lookup")
 	check(joint.get("mjcf/actuators/drive/kp") == 5.0 and joint.get("mjcf/actuators/speed/kv") == 3.0 and joint.native_reads == 0, "actuator-bearing Inspector reads preserve relationships and stay source-only")
 	var layout: Array = joint.get_property_list()
-	check(layout.any(func(field): return field.name == "mjcf/actuators/drive/kp") and layout.any(func(field): return field.name == "mjcf/actuators/speed/kv"), "indexed actuator relationships retain dynamic field layout")
+	check(layout.any(func(field): return field.name == "mjcf/actuators/drive/kp" and not (int(field.usage) & PROPERTY_USAGE_EDITOR)) and layout.any(func(field): return field.name == "mjcf/actuators/speed/kv" and not (int(field.usage) & PROPERTY_USAGE_EDITOR)), "legacy actuator properties remain script-accessible while the aggregate owns Inspector editing")
 	var actuator: Dictionary = Xml.section(design.tree, "actuator").children[0]
 	actuator.attrs.kp = "11"
 	check(joint.get("mjcf/actuators/drive/kp") == 11.0, "direct same-revision actuator writes update Inspector")
@@ -175,8 +176,67 @@ func inspector_queries() -> void:
 	check(explicit.native_reads == 0, "explicit inertial fields do not request unused compiled fallbacks")
 	model.free()
 
+func scoped_inspector_queries() -> void:
+	var design: Resource = Author.from_xml("""
+<mujoco>
+	<default>
+		<joint damping=".2"/>
+		<geom friction=".3 .04 .005"/>
+		<default class="soft"><joint damping=".4"/><geom friction=".6 .02 .003"/></default>
+	</default>
+	<worldbody>
+		<frame childclass="soft"><body name="arm"><body name="wrist"><joint name="joint"/><geom name="geom" size=".2"/></body></body></frame>
+		<body name="target" childclass="soft"/>
+	</worldbody>
+</mujoco>
+""").design
+	var original: Dictionary = design.entity_snapshot()
+	var arm := named(design, "arm")
+	var wrist := named(design, "wrist")
+	var target := named(design, "target")
+	var joint := CountedJoint.new()
+	joint.entity_id = named(design, "joint").id
+	var geom := CountedGeom.new()
+	geom.entity_id = named(design, "geom").id
+	design.groups["robot"] = {"id":"robot", "root_ids":[arm.id, target.id], "entity_ids":[arm.id, wrist.id, target.id, joint.entity_id, geom.entity_id]}
+	var world := World.new()
+	world.world_design = design
+	world.canonical_authoring = true
+	var model := Model.new()
+	model.group_id = "robot"
+	world.add_child(model)
+	model.add_child(joint)
+	model.add_child(geom)
+	check(is_equal_approx(joint.get("mjcf/damping"), .4) and geom.get("mjcf/friction").is_equal_approx(Vector3(.6,.02,.003)), "scoped getters reflect inherited frame childclass defaults")
+
+	var revision: int = design.revision
+	var joint_source := Xml.find(design.tree, joint.entity_id)
+	var geom_source := Xml.find(design.tree, geom.entity_id)
+	joint_source.attrs.damping = ".8"
+	geom_source.attrs.friction = ".9 .03 .004"
+	check(is_equal_approx(joint.get("mjcf/damping"), .8) and geom.get("mjcf/friction").is_equal_approx(Vector3(.9,.03,.004)), "nested local alias edits update scoped getters at the same revision")
+
+	joint_source.attrs.erase("damping")
+	geom_source.attrs.erase("friction")
+	var soft_defaults := Xml.section(Xml.section(design.tree, "default"), "default")
+	Xml.section(soft_defaults, "joint").attrs.damping = ".9"
+	Xml.section(soft_defaults, "geom").attrs.friction = ".7 .04 .002"
+	check(is_equal_approx(joint.get("mjcf/damping"), .9) and geom.get("mjcf/friction").is_equal_approx(Vector3(.7,.04,.002)), "same-revision default aliases update inherited getters after local overrides are removed")
+
+	var wrist_source := Xml.find(design.tree, wrist.id)
+	wrist_source.attrs.childclass = "main"
+	check(is_equal_approx(joint.get("mjcf/damping"), .2) and geom.get("mjcf/friction").is_equal_approx(Vector3(.3,.04,.005)), "scoped getters detect a same-revision ancestor childclass edit")
+	wrist_source.children.erase(joint_source)
+	Xml.find(design.tree, target.id).children.append(joint_source)
+	check(is_equal_approx(joint.get("mjcf/damping"), .9) and geom.get("mjcf/friction").is_equal_approx(Vector3(.3,.04,.005)), "scoped getters recover after a same-revision source reparent shifts both paths")
+	design.groups.robot.entity_ids.erase(joint.entity_id)
+	check(joint.get("mjcf/damping") == null and geom.get("mjcf/friction").is_equal_approx(Vector3(.3,.04,.005)), "a direct group membership edit hides the removed entity from its former scope")
+	check(design.revision == revision and original.by_id[joint.entity_id].attrs.damping == ".4", "same-revision source reads preserve older immutable projections")
+	world.free()
+
 func run() -> void:
 	source_queries()
 	inspector_queries()
+	scoped_inspector_queries()
 	print("NODE_QUERY_RESULT ", JSON.stringify({"checks":checks, "failed":failures.size(), "failures":failures}))
 	quit(0 if failures.is_empty() else 1)

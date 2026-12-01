@@ -1,11 +1,14 @@
 @tool
 extends EditorPlugin
 const Model = preload("res://addons/godot_mujoco/model/model_instance.gd")
+const Actuators = preload("res://addons/godot_mujoco/model/actuators_node.gd")
+const ActuatorRetirement = preload("res://addons/godot_mujoco/model/actuators_retirement.gd")
 const World = preload("res://addons/godot_mujoco/model/runtime_world.gd")
 const Terrain = preload("res://addons/godot_mujoco/model/static_heightfield.gd")
 const Author = preload("res://addons/godot_mujoco/model/author_resource.gd")
 const Xml = preload("res://addons/godot_mujoco/model/author_xml.gd")
 const Commands = preload("res://addons/godot_mujoco/model/author_commands.gd")
+const GroupCommands = preload("res://addons/godot_mujoco/model/author_group_commands.gd")
 const AuthorPanel = preload("author_panel.gd")
 const Layout = preload("property_layout.gd")
 var panel: Control
@@ -14,7 +17,10 @@ var object_panel: Control
 var heightfield_panel: Control
 var heightfield_debugger: EditorDebuggerPlugin
 var author_debugger: EditorDebuggerPlugin
+var scene_gizmo: EditorNode3DGizmoPlugin
 var author_gizmo: EditorNode3DGizmoPlugin
+var actuator_gizmo: EditorNode3DGizmoPlugin
+var _actuator_selecting := false
 var scene_inspector: EditorInspectorPlugin
 var view_controls: Control
 var editor_dock: EditorDock
@@ -30,6 +36,7 @@ var history_states := {}
 var last_history_version := -1
 var last_scene: Node
 var author_sync_pending := false
+var _projection_sync_root: WeakRef
 
 func _enter_tree() -> void:
 	if not ClassDB.class_exists("MjEditorDocument"): return
@@ -37,7 +44,9 @@ func _enter_tree() -> void:
 	preload("res://addons/godot_mujoco/native_view/settings.gd").register_project_settings()
 	set_input_event_forwarding_always_enabled()
 	EditorInterface.get_base_control().set_meta("mujoco_author_plugin", self)
+	scene_gizmo = preload("scene_gizmo.gd").new(); add_node_3d_gizmo_plugin(scene_gizmo)
 	author_gizmo = preload("author_gizmo.gd").new(); add_node_3d_gizmo_plugin(author_gizmo)
+	actuator_gizmo = preload("actuator_gizmo.gd").new(); add_node_3d_gizmo_plugin(actuator_gizmo)
 	dock = VBoxContainer.new(); dock.name = "MuJoCo"; dock.custom_minimum_size.x = 280
 	scope = OptionButton.new()
 	for title in ["MJCF 层级模型", "静态地图", "地形", "场景对象"]: scope.add_item(title)
@@ -81,6 +90,10 @@ func _enter_tree() -> void:
 	if "--mj-live-test" in OS.get_cmdline_user_args(): call_deferred("run_live_test")
 
 func _exit_tree() -> void:
+	if scene_gizmo: remove_node_3d_gizmo_plugin(scene_gizmo); scene_gizmo = null
+	if actuator_gizmo:
+		actuator_gizmo.clear(); remove_node_3d_gizmo_plugin(actuator_gizmo)
+		actuator_gizmo = null
 	if author_gizmo: remove_node_3d_gizmo_plugin(author_gizmo)
 	if is_instance_valid(view_controls):
 		view_controls.shutdown(); remove_control_from_container(CONTAINER_SPATIAL_EDITOR_MENU, view_controls); view_controls.free()
@@ -113,6 +126,7 @@ func reveal_scope(index: int) -> void:
 	if is_instance_valid(editor_dock): editor_dock.make_visible()
 
 func selection_changed() -> void:
+	if actuator_gizmo: actuator_gizmo.refresh_selection()
 	if syncing: return
 	var selected := EditorInterface.get_selection().get_selected_nodes()
 	if selected.size() != 1:
@@ -134,10 +148,10 @@ func selection_changed() -> void:
 	if node is MeshInstance3D and node.get_parent() and node.get_parent().has_method("author_kind"):
 		node = node.get_parent(); syncing = true
 		EditorInterface.get_selection().clear(); EditorInterface.get_selection().add_node(node); syncing = false
-	panel.select(node)
-	if node is Model or (node and node.has_method("author_kind")):
+	panel.select(node.collection_model() if node is Actuators else node)
+	if node is Model or (node is World and node.canonical_authoring) or node is Actuators or (node and (node.has_method("author_kind") or node.has_method("scene_author_kind"))):
 		show_scope(0)
-		if node.has_method("author_kind"):
+		if node is Actuators or node.has_method("author_kind") or node.has_method("scene_author_kind"):
 			EditorInterface.inspect_object(node)
 			var inspector: Node = EditorInterface.get_inspector()
 			while inspector and not inspector is EditorDock: inspector=inspector.get_parent()
@@ -163,15 +177,65 @@ func attach_author_node(parent: Node, node: Node) -> void:
 	if node is Model and node.author_scene: node.author_scene.refresh_nodes()
 	EditorInterface.mark_scene_as_unsaved()
 
+func author_document_host(target: Node) -> Node:
+	var scene_target := target
+	while is_instance_valid(scene_target):
+		if scene_target.has_method("scene_author_kind"): return scene_target.author_document_host()
+		if scene_target is World: break
+		scene_target = scene_target.get_parent()
+	var node := target
+	while is_instance_valid(node):
+		if node is World: return node if node.canonical_authoring else null
+		if node is Model: return node.author_document_host()
+		node = node.get_parent()
+	return null
+
+func _canonical_host(target: Node) -> Node:
+	var host := author_document_host(target)
+	return host if host is World and host.canonical_authoring else null
+
+func _history_key(target: Node) -> String:
+	if target is World: return "world:" + str(target.get_path())
+	var host := _canonical_host(target)
+	return "world:" + str(host.get_path()) if host else str(target.design_instance_id)
+
+func _scope_snapshot(target: Node) -> Dictionary:
+	if target is World: return target.author_ungrouped_snapshot()
+	return target.author_scope_snapshot()
+
+func _scope_command(target: Node, command: Dictionary, record_history := true) -> Dictionary:
+	if target is World: return target.apply_scoped_author_command("@world", command, record_history)
+	return target.apply_author_command(command, record_history)
+
+func _scope_candidate(target: Node, command: Dictionary) -> Dictionary:
+	var host := _canonical_host(target)
+	if host: return host.author_command_candidate("@world" if target == host else target.group_id, command)
+	return Commands.execute(target.design, command)
+
+func _projection_pending(root: Node) -> bool:
+	for node in all_nodes(root):
+		if (node is Model or (node is World and node.canonical_authoring)) and node.actuator_projection_pending > 0: return true
+		if node is World and node.canonical_authoring and node.scene_author_pending(): return true
+	return false
+
 func record_author_command(model: Node, command: Dictionary, result: Dictionary) -> void:
+	var host := author_document_host(model)
+	if not host: host = model
+	var references: Dictionary = host.prepare_author_history_views(command, result) if host is World and host.canonical_authoring else {}
 	var history := get_undo_redo()
-	history.create_action("MJCF " + str(command.get("op", "edit")), UndoRedo.MERGE_DISABLE, model)
-	history.add_do_method(model, "restore_author_snapshot", result.after)
-	history.add_undo_method(model, "restore_author_snapshot", result.before)
+	history.create_action("MJCF " + str(command.get("op", "edit")), UndoRedo.MERGE_DISABLE, host)
+	history.add_do_method(host, "restore_author_snapshot", result.after)
+	history.add_undo_method(host, "restore_author_snapshot", result.before)
+	for node in references.get("do", []):
+		if is_instance_valid(node): history.add_do_reference(node)
+	for node in references.get("undo", []):
+		if is_instance_valid(node): history.add_undo_reference(node)
 	history.commit_action()
-	author_status_changed(model)
+	author_status_changed(host)
 
 func confirm_author_command(model: Node, command: Dictionary, result: Dictionary) -> void:
+	modal_pending = true
+	var guard := _confirmation_guard(model)
 	var dialog := ConfirmationDialog.new()
 	dialog.title = "确认关联对象修改"
 	var descriptions := PackedStringArray()
@@ -179,10 +243,53 @@ func confirm_author_command(model: Node, command: Dictionary, result: Dictionary
 	dialog.dialog_text = "以下关联对象也将被删除，可整体撤销：\n" + "\n".join(descriptions)
 	add_child(dialog)
 	dialog.confirmed.connect(func():
-		var confirmed := command.duplicate(true); confirmed.confirmed = true
-		model.apply_author_command(confirmed); dialog.queue_free())
-	dialog.canceled.connect(dialog.queue_free)
+		modal_pending = false
+		var target := _confirmation_target(guard)
+		if target:
+			var confirmed := command.duplicate(true); confirmed.confirmed = true
+			target.apply_author_command(confirmed)
+		else: push_warning("MJCF 文档或模型组已变化，请重新确认关联修改。")
+		dialog.queue_free())
+	dialog.canceled.connect(func(): modal_pending = false; dialog.queue_free())
 	dialog.popup_centered(Vector2i(520, 300))
+
+func confirm_native_author_command(model: Node, command: Dictionary, result: Dictionary) -> void:
+	modal_pending = true
+	var guard := _confirmation_guard(model)
+	var undo := get_undo_redo().get_history_undo_redo(get_undo_redo().get_object_history_id(model))
+	var undo_version: int = undo.get_version() if undo else -1
+	var dialog := ConfirmationDialog.new(); dialog.title = "删除关联对象"
+	var labels := PackedStringArray()
+	for impact in result.impacts: labels.append(str(impact.type) + ": " + str(impact.name))
+	dialog.dialog_text = "删除节点还会删除：\n" + "\n".join(labels); add_child(dialog)
+	dialog.confirmed.connect(func():
+		modal_pending = false
+		var target := _confirmation_target(guard)
+		if target:
+			var confirmed := command.duplicate(true); confirmed.confirmed = true
+			_scope_command(target, confirmed, false)
+		else: push_warning("MJCF 文档或模型组已变化，请重新确认删除。")
+		dialog.queue_free())
+	dialog.canceled.connect(func():
+		modal_pending = false
+		var target := _confirmation_target(guard)
+		if target and undo and undo.get_version() == undo_version and undo.has_undo(): undo.undo()
+		var current: Variant = guard.target.get_ref()
+		if is_instance_valid(current) and current.author_scene: current.author_scene.refresh_nodes()
+		dialog.queue_free())
+	dialog.popup_centered(Vector2i(520, 300))
+
+func _confirmation_guard(target: Node) -> Dictionary:
+	var host := author_document_host(target)
+	return {"target":weakref(target), "host":weakref(host) if host else null, "source":weakref(target.design), "before":target.design.author_snapshot(), "group":str(target.group_id) if target is Model else ""}
+
+func _confirmation_target(guard: Dictionary) -> Node:
+	var target: Variant = guard.target.get_ref()
+	if not is_instance_valid(target) or target.is_queued_for_deletion() or not target.is_inside_tree() or not target.design: return null
+	if guard.source.get_ref() != target.design or not target.design.matches_author_snapshot(guard.before): return null
+	if guard.host and guard.host.get_ref() != author_document_host(target): return null
+	if target is Model and guard.group != target.group_id: return null
+	return target
 
 func author_changed(model: Node, _pause_only := false) -> void:
 	if author_debugger and author_debugger.has_method("pause_model"): author_debugger.pause_model(model)
@@ -192,7 +299,8 @@ func author_compiled(model: Node, result: Dictionary) -> void:
 	author_status_changed(model)
 
 func author_status_changed(model: Node) -> void:
-	if panel and panel.model == model: panel.refresh()
+	if actuator_gizmo: actuator_gizmo.refresh_model(model)
+	if panel and (panel.model == model or panel.document_target == author_document_host(model)): panel.refresh()
 
 func scene_switched(root: Node) -> void:
 	last_scene = root; last_history_version = -1; history_states.clear(); selected_models.clear()
@@ -222,33 +330,27 @@ func _process(_delta: float) -> void:
 	var root := EditorInterface.get_edited_scene_root()
 	if not root: return
 	if root != last_scene: scene_switched(root)
+	if _projection_sync_root:
+		var waiting: Variant = _projection_sync_root.get_ref()
+		var projection_pending: bool = waiting == root and _projection_pending(root)
+		if not projection_pending:
+			# Consume before the bounded barrier reenters _process. A scene switch
+			# also qualifies the current root instead of carrying an old global latch.
+			_projection_sync_root = null
+			_apply_changes()
+			return
 	var scene_nodes := all_nodes(root)
 	var structure_changed := false
-	# Native drag-and-drop can cross model roots. Reject that before reconciling
-	# either source, otherwise it could look like a deletion in the old model.
-	for node in scene_nodes:
-		if not node.has_method("author_kind") or not node.source_model: continue
-		var original: Node = node.source_model.get_ref()
-		if not original or original == node.author_model() or not original.author_scene: continue
-		var entity: Dictionary = original.design.entity(node.entity_id)
-		if entity.is_empty(): continue
-		var parent: Node = original.author_scene.nodes.get(entity.parent_id,original)
-		node.reparent(parent,true)
-		original.last_error = "仅支持在同一个模型内重新挂载；跨模型移动已撤回。"
-		original.author_scene.refresh_nodes()
-		author_status_changed(original)
-		structure_changed = true
-	# A repair can add/remove/reparent nodes. Reacquire traversal and author data
-	# on the next bounded scan before any model's deletion reconciliation.
-	if structure_changed: return
 	var history := get_undo_redo().get_history_undo_redo(get_undo_redo().get_object_history_id(root))
 	var version := int(history.get_version()) if history else 0
 	var current_models := {}; var instance_ids := {}
 	for node in scene_nodes:
 		if node is World and node.world_design:
-			current_models["world:" + str(node.get_path())] = node
+			if node.canonical_authoring and node.ensure_author_document_unique(): return
+			current_models[_history_key(node)] = node
 			continue
 		if not node is Model or not node.design: continue
+		if _canonical_host(node): continue
 		if node.design_instance_id.is_empty(): node.design_instance_id = Xml.uuid()
 		if instance_ids.has(node.design_instance_id):
 			node.design_instance_id = Xml.uuid(); node.design = node.design.fork()
@@ -264,9 +366,39 @@ func _process(_delta: float) -> void:
 				if current_models[key] is World: current_models[key].restore_world_snapshot(history_states[version][key])
 				else: current_models[key].restore_author_snapshot(history_states[version][key])
 		syncing = false
-	else:
-		for model in current_models.values():
-			if model is Model: reconcile_nodes(model)
+		store_history_state(current_models, version)
+		selected_models = current_models
+		return
+	# Root duplicates are source group operations. Resolve those before child
+	# ownership checks can mistake their copied children for foreign moves.
+	for model in current_models.values():
+		if model is World and model.canonical_authoring and model.reconcile_author_groups(): return
+	for model in current_models.values():
+		if model is World and model.canonical_authoring and model.reconcile_scene_nodes(): return
+	# Native drag-and-drop can cross model roots. Reject that before reconciling
+	# either source, otherwise it could look like a deletion in the old model.
+	for node in scene_nodes:
+		if not node.has_method("author_kind") or not node.source_model: continue
+		var original: Variant = node.source_model.get_ref()
+		if not is_instance_valid(original) or original.is_queued_for_deletion() or original == node.author_model() or not original.author_scene: continue
+		var entity: Dictionary = original.design.entity(node.entity_id)
+		if entity.is_empty(): continue
+		var parent: Variant = original.author_scene.nodes.get(entity.parent_id,original)
+		if not is_instance_valid(parent) or parent.is_queued_for_deletion(): parent = original
+		node.reparent(parent,true)
+		original.last_error = "仅支持在同一个模型内重新挂载；跨模型移动已撤回。"
+		original.author_scene.refresh_nodes()
+		author_status_changed(original)
+		structure_changed = true
+	# A repair can add/remove/reparent nodes. Reacquire traversal and author data
+	# on the next bounded scan before any model's deletion reconciliation.
+	if structure_changed: return
+	for model in current_models.values():
+		if model is World and model.canonical_authoring:
+			if reconcile_nodes(model): return
+			for view in model.author_group_views():
+				if reconcile_nodes(view): return
+		elif model is Model and reconcile_nodes(model): return
 	if version != last_history_version or not history_states.has(version):
 		store_history_state(current_models, version)
 	selected_models = current_models
@@ -277,62 +409,61 @@ func store_history_state(models: Dictionary, version: int) -> void:
 		snapshots[key] = models[key].world_design.author_snapshot() if models[key] is World else models[key].design.author_snapshot()
 	history_states[version] = snapshots; last_history_version = version
 
-func reconcile_nodes(model: Node) -> void:
-	if not model.author_scene or model.author_scene.applying: return
+func reconcile_nodes(model: Node) -> bool:
+	if not model.author_scene or model.author_scene.applying: return false
 	var manager: RefCounted = model.author_scene
-	var snapshot: Dictionary = model.design.entity_snapshot()
+	var snapshot: Dictionary = _scope_snapshot(model)
 	var seen := {}
 	for node in all_nodes(model):
 		if not node.has_method("author_kind") or node.author_model() != model: continue
 		if seen.has(node.entity_id):
-			var result := Commands.execute(model.design, {"op":"duplicate", "id":node.entity_id})
+			var result := _scope_candidate(model, {"op":"duplicate", "id":node.entity_id})
 			if not result.error.is_empty(): continue
 			for descendant in all_nodes(node):
 				if descendant.has_method("author_kind") and result.get("id_map", {}).has(descendant.entity_id):
 					descendant.entity_id = result.id_map[descendant.entity_id]; manager.nodes[descendant.entity_id] = descendant
-			model.restore_author_snapshot(result.after); return
+			model.restore_author_snapshot(result.after); return true
 		seen[node.entity_id] = true
 		var item: Dictionary = snapshot.by_id.get(node.entity_id, {})
 		if item.is_empty(): continue
 		if str(node.name) != manager.last_names.get(node.entity_id, str(node.name)):
-			model.apply_author_command({"op":"rename", "id":node.entity_id, "name":str(node.name)}, false); return
+			_scope_command(model, {"op":"rename", "id":node.entity_id, "name":str(node.name)}, false); return true
 		var parent_id: String = node.get_parent().entity_id if node.get_parent().has_method("author_kind") else ""
 		if parent_id != item.parent_id:
-			model.apply_author_command({"op":"reparent", "id":node.entity_id, "parent_id":parent_id}, false); return
+			_scope_command(model, {"op":"reparent", "id":node.entity_id, "parent_id":parent_id}, false); return true
 	for item in snapshot.entities:
 		if seen.has(item.id): continue
-		var result := Commands.execute(model.design, {"op":"delete", "id":item.id})
-		if result.get("confirmation_required", false):
-			modal_pending = true
-			var dialog := ConfirmationDialog.new(); dialog.title = "删除关联对象"
-			var labels := PackedStringArray()
-			for impact in result.impacts: labels.append(str(impact.type) + ": " + str(impact.name))
-			dialog.dialog_text = "删除节点还会删除：\n" + "\n".join(labels); add_child(dialog)
-			dialog.confirmed.connect(func():
-				modal_pending = false; model.apply_author_command({"op":"delete", "id":item.id, "confirmed":true}, false); dialog.queue_free())
-			dialog.canceled.connect(func():
-				modal_pending = false
-				var undo := get_undo_redo().get_history_undo_redo(get_undo_redo().get_object_history_id(model))
-				if undo and undo.has_undo(): undo.undo()
-				manager.refresh_nodes(); dialog.queue_free())
-			dialog.popup_centered(Vector2i(520, 300))
-		else: model.apply_author_command({"op":"delete", "id":item.id, "confirmed":true}, false)
-		return
+		var result := _scope_candidate(model, {"op":"delete", "id":item.id})
+		if not str(result.get("error", "")).is_empty():
+			model.last_error = str(result.error)
+			return false
+		if result.get("confirmation_required", false): confirm_native_author_command(model, {"op":"delete", "id":item.id}, result)
+		else: _scope_command(model, {"op":"delete", "id":item.id, "confirmed":true}, false)
+		return true
+	return false
 
-func native_edit_intents(root: Node) -> Array[Dictionary]:
+func native_edit_intents(root: Node, document_only := true) -> Array[Dictionary]:
 	# Save/F5 can arrive before the next 50 ms scan, with several native edits in
 	# one action. Preserve their intent across each authoritative node refresh.
 	var result: Array[Dictionary] = []
 	var instance_ids := {}
+	var boundary := _canonical_host(root) if document_only else null
 	for model in all_nodes(root):
+		if boundary and _canonical_host(model) != boundary: continue
 		if model is World and model.world_design:
-			if selected_models.get("world:" + str(model.get_path())) != model: result.append({"op":"scan"})
-			continue
-		if not model is Model or not model.design or not model.author_scene: continue
-		if selected_models.get(model.design_instance_id) != model: result.append({"op":"scan"})
-		if instance_ids.has(model.design_instance_id): result.append({"op":"scan"})
-		instance_ids[model.design_instance_id] = true
-		var snapshot: Dictionary = model.design.entity_snapshot()
+			if selected_models.get(_history_key(model)) != model: result.append({"op":"scan"})
+			if not model.canonical_authoring: continue
+			if model.author_groups_have_native_intent(): result.append({"op":"scan"})
+			result.append_array(model.scene_native_intents())
+		elif not model is Model: continue
+		if not model.design or not model.author_scene: continue
+		var host := author_document_host(model)
+		if not host: continue
+		if selected_models.get(_history_key(model)) != host: result.append({"op":"scan"})
+		var instance_key: String = ("world:" if model is World else "model:") + _history_key(model) + ":" + str(model.design_instance_id)
+		if instance_ids.has(instance_key): result.append({"op":"scan"})
+		instance_ids[instance_key] = true
+		var snapshot: Dictionary = _scope_snapshot(model)
 		var owned: Array[Node] = []
 		var seen := {}
 		for node in all_nodes(model):
@@ -346,7 +477,7 @@ func native_edit_intents(root: Node) -> Array[Dictionary]:
 				result.append({"op":"scan"}); continue
 			var item: Dictionary = snapshot.by_id.get(node.entity_id, {})
 			if item.is_empty(): continue
-			var intent := {"op":"edit", "model":weakref(model), "node":weakref(node), "id":node.entity_id}
+			var intent := {"op":"edit", "model":weakref(model), "node":weakref(node), "id":node.entity_id, "host":weakref(host), "document":weakref(model.design), "group_id":str(model.group_id) if model is Model else "@world"}
 			if str(node.name) != model.author_scene.last_names.get(node.entity_id, str(node.name)): intent.name = str(node.name)
 			var parent: Node = node.get_parent()
 			var parent_id: String = parent.entity_id if parent.has_method("author_kind") else ""
@@ -358,29 +489,34 @@ func native_edit_intents(root: Node) -> Array[Dictionary]:
 			var node: Variant = model.author_scene.nodes.get(item.id)
 			if is_instance_valid(node) and node.is_inside_tree() and node.author_model() != model:
 				result.append({"op":"scan"}) # A foreign move must be rejected globally.
-			else: result.append({"op":"delete", "model":weakref(model), "id":item.id})
+			else: result.append({"op":"delete", "model":weakref(model), "id":item.id, "host":weakref(host), "document":weakref(model.design), "group_id":str(model.group_id) if model is Model else "@world"})
 	return result
 
 func restore_native_intents(intents: Array[Dictionary]) -> bool:
 	var complete := true
 	for intent in intents:
+		if intent.op == "scene_intent":
+			var world: Variant = intent.host.get_ref()
+			if is_instance_valid(world) and world.has_method("restore_scene_native_intent") and not world.restore_scene_native_intent(intent): complete = false
+			continue
 		if intent.op == "scan": continue
-		var model: Node = intent.model.get_ref()
-		if not is_instance_valid(model) or not model.design or not model.author_scene: continue
-		var item: Dictionary = model.design.entity(intent.id)
+		var model: Variant = intent.model.get_ref()
+		if not is_instance_valid(model) or model.is_queued_for_deletion() or not model.design or not model.author_scene: continue
+		if intent.has("host") and (intent.host.get_ref() != author_document_host(model) or intent.document.get_ref() != model.design or (model is Model and intent.group_id != model.group_id)): continue
+		var item: Dictionary = _scope_snapshot(model).get("by_id", {}).get(intent.id, {})
 		if item.is_empty(): continue
 		if intent.op == "delete":
 			complete = false
 			var node: Variant = model.author_scene.nodes.get(intent.id)
 			if is_instance_valid(node) and node.get_parent(): node.get_parent().remove_child(node)
 			continue
-		var node: Node3D = intent.node.get_ref()
-		if not is_instance_valid(node) or node.entity_id != intent.id: continue
+		var node: Variant = intent.node.get_ref()
+		if not is_instance_valid(node) or node.is_queued_for_deletion() or not node.has_method("author_kind") or node.entity_id != intent.id: continue
 		if intent.has("name") and item.name != intent.name:
 			complete = false; node.name = intent.name
 		if intent.has("parent") and item.parent_id != intent.parent_id:
 			complete = false
-			var parent: Node = intent.parent.get_ref()
+			var parent: Variant = intent.parent.get_ref()
 			if not is_instance_valid(parent): continue
 			var previous: bool = node.synchronizing
 			node.synchronizing = true
@@ -392,9 +528,10 @@ func restore_native_intents(intents: Array[Dictionary]) -> bool:
 func _apply_changes() -> void:
 	var root := EditorInterface.get_edited_scene_root()
 	if not root: return
+	ActuatorRetirement.sanitize(root)
 	author_sync_pending = true
 	if syncing or modal_pending: return
-	var intents := native_edit_intents(root)
+	var intents := native_edit_intents(root, false)
 	# Each pass accepts at most one structural source edit per model. Deleted
 	# nodes are absent from the traversal, and one intent can need both rename
 	# and reparent passes. Also allow native duplication/fork/repair scans.
@@ -403,15 +540,27 @@ func _apply_changes() -> void:
 		scan_at = 0
 		_process(0.0)
 		if modal_pending: return # A save/run never consents to dependent deletion.
-		if restore_native_intents(intents) and native_edit_intents(root).is_empty():
+		if restore_native_intents(intents) and native_edit_intents(root, false).is_empty():
+			if _projection_pending(root):
+				_projection_sync_root = weakref(root)
+				return
 			author_sync_pending = false
+			_projection_sync_root = null
 			break
 	if author_sync_pending:
 		push_warning("MuJoCo 节点改动尚未同步；请先解决结构编辑后再保存或运行。")
 		return
 	for model in selected_models.values():
-		if is_instance_valid(model) and model is Model and model.author_scene: model.author_scene.flush_transforms()
+		if is_instance_valid(model) and model is World and model.canonical_authoring: model.flush_scene_transforms()
+		if is_instance_valid(model) and (model is Model or (model is World and model.canonical_authoring)) and model.author_scene: model.author_scene.flush_transforms()
 	var history := get_undo_redo().get_history_undo_redo(get_undo_redo().get_object_history_id(root))
+	store_history_state(selected_models, int(history.get_version()) if history else 0)
+	# Capture settled native intents before a focused completed-name draft opens
+	# its one normal Inspector action. Ctrl+S must also flush a valid active draft.
+	if scene_inspector and not scene_inspector.flush_source_name_drafts(root):
+		author_sync_pending = true
+		push_warning("MJCF 名称草稿无效；请修正名称后再保存或运行。")
+		return
 	store_history_state(selected_models, int(history.get_version()) if history else 0)
 
 func _build() -> bool:
@@ -419,20 +568,30 @@ func _build() -> bool:
 	if author_sync_pending or modal_pending: return false
 	var root := EditorInterface.get_edited_scene_root()
 	if not root: return true
+	var checked := {}
 	for node in all_nodes(root):
 		if node is Model and not node.design:
 			push_warning("MuJoCo 模型缺少 author design：" + str(node.name)); return false
 		if node is World and not node.world_design:
 			push_warning("MuJoCo 世界缺少 world_design"); return false
+		if node is World and node.canonical_authoring:
+			var runtime_error: String = node.canonical_runtime_error()
+			if not runtime_error.is_empty(): push_warning(runtime_error); return false
 		if node is Model and node.design:
 			if not node.global_transform.is_finite() or not node.global_basis.orthonormalized().is_equal_approx(node.global_basis) or not node.global_basis.get_scale().is_equal_approx(Vector3.ONE) or node.global_basis.determinant() <= 0:
 				push_warning("MuJoCo 模型摆放必须为刚性变换："+str(node.name)); return false
-			if not author_model_ready(node, true):
-				push_warning("MuJoCo 设计未通过当前版本验证：" + str(node.name)); return false
+		if node is Model or (node is World and node.canonical_authoring):
+			var host := author_document_host(node)
+			if not host or checked.has(host.get_instance_id()): continue
+			checked[host.get_instance_id()] = true
+			if not author_model_ready(host, true):
+				push_warning("MuJoCo 设计未通过当前版本验证：" + str(host.name)); return false
 	return true
 
 func author_model_ready(model: Node, check_files := false) -> bool:
-	return not author_sync_pending and not modal_pending and is_instance_valid(model) and model.design and model.author_scene and model.author_scene.editor_ready(check_files)
+	if author_sync_pending or modal_pending or not is_instance_valid(model): return false
+	var host := author_document_host(model)
+	return is_instance_valid(host) and host.design and host.author_scene and native_edit_intents(host).is_empty() and (not host is World or not host.scene_author_pending()) and host.author_scene.editor_ready(check_files)
 
 func create_preview_root(title: String) -> Node3D:
 	var root := Node3D.new(); root.name = title
@@ -484,6 +643,17 @@ func _has_main_screen() -> bool:
 	return false
 
 func _forward_3d_gui_input(camera: Camera3D, event: InputEvent) -> int:
+	if not _actuator_selecting and actuator_gizmo and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and not event.alt_pressed and not event.ctrl_pressed and not event.meta_pressed and not event.shift_pressed:
+		var selected := EditorInterface.get_selection().get_selected_nodes()
+		if selected.size() == 1 and selected[0] is Actuators:
+			var collection: Node3D = selected[0]
+			var hit: Dictionary = actuator_gizmo.pick(collection, camera, event.position)
+			var model: Variant = collection.collection_model()
+			if not hit.is_empty() and is_instance_valid(model) and hit.model_id == model.get_instance_id() and hit.generation == actuator_gizmo.snapshot(collection).get("generation", ""):
+				_actuator_selecting = true
+				collection.select_actuator(str(hit.source_id))
+				_actuator_selecting = false
+				return AFTER_GUI_INPUT_STOP
 	if scope.selected==1 and event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed and not event.alt_pressed:
 		map_panel.camera=camera
 		if map_panel.pick(event.position): return AFTER_GUI_INPUT_STOP
@@ -494,43 +664,69 @@ func add_mesh_asset(model: Node, parent_id: String, path: String, geom_id := "")
 	add_child(service)
 	var reference := weakref(model)
 	var document_id: String = model.design.document_id
+	var source := weakref(model.design)
+	var host := author_document_host(model)
+	var host_reference := weakref(host) if host else null
+	var instance_id: String = model.design_instance_id
+	var group_id: String = str(model.group_id) if model is Model else "@world"
 	service.completed.connect(func(result):
-		var target: Node = reference.get_ref()
-		if not result.get("success",false): panel.status.text = result.get("error","Mesh import failed")
-		elif target and target.design and target.design.document_id == document_id:
-			finish_mesh_asset(target,parent_id,path,result,geom_id)
+		var target: Variant = reference.get_ref()
+		if is_instance_valid(target) and not target.is_queued_for_deletion() and target.is_inside_tree() and target.design and target.design == source.get_ref() and target.design.document_id == document_id and target.design_instance_id == instance_id and (not host_reference or host_reference.get_ref() == author_document_host(target)) and (not target is Model or target.group_id == group_id):
+			if result.get("success",false): finish_mesh_asset(target,parent_id,path,result,geom_id)
+			else: target.last_error = result.get("error","Mesh import failed"); author_status_changed(target)
 		service.queue_free())
-	service.status_changed.connect(func(message): panel.status.text=message)
+	service.status_changed.connect(func(message):
+		var target: Variant = reference.get_ref()
+		if is_instance_valid(target) and panel.document_target == author_document_host(target): panel.status.text=message)
 	service.submit({"op":"mesh_asset","source":path,"document_id":document_id})
 
 func finish_mesh_asset(model: Node, parent_id: String, source_path: String, asset: Dictionary, geom_id: String) -> void:
+	_apply_changes()
+	if not is_instance_valid(model) or model.is_queued_for_deletion() or not model.is_inside_tree() or not model.design: return
+	if author_sync_pending or modal_pending:
+		model.last_error = "请先完成节点结构修改，再导入 mesh。"; author_status_changed(model); return
 	var before: Dictionary = model.design.author_snapshot()
 	var tree: Dictionary = model.design.tree.duplicate(true)
 	var mesh_name := Commands.unique_name(tree, "mesh", source_path.get_file().get_basename().validate_filename())
 	Xml.section(tree, "asset", true).children.append({"tag":"mesh", "id":Xml.uuid(), "attrs":{"name":mesh_name, "file":asset.path}, "children":[]})
 	var after := before.duplicate(true); after.tree = tree; after.dependencies[asset.path] = asset.sha256
-	var temp := Author.new(); temp.restore_author(after)
-	var result := Commands.execute(temp, {"op":"add_geom", "id":parent_id, "type":"mesh", "mesh":mesh_name} if geom_id.is_empty() else {"op":"set","id":geom_id,"values":{"mesh":mesh_name}})
+	var temp := Author.new()
+	var error: String = temp.restore_author(after)
+	if not error.is_empty(): model.last_error = error; author_status_changed(model); return
+	var command := {"op":"add_geom", "id":parent_id, "type":"mesh", "mesh":mesh_name} if geom_id.is_empty() else {"op":"set","id":geom_id,"values":{"mesh":mesh_name}}
+	var result: Dictionary = GroupCommands.execute(temp, str(model.group_id) if model is Model else "@world", command) if _canonical_host(model) else Commands.execute(temp, command)
 	if result.error.is_empty(): result.before = before; record_author_command(model, {"op":"add_mesh"}, result)
+	else: model.last_error = result.error; author_status_changed(model)
 
-func export_author(model: Node, directory: String) -> String:
-	if not model.design: return "Select a node author model"
+func export_author(target: Node, directory: String) -> String:
 	_apply_changes()
+	if not is_instance_valid(target): return "导出目标已关闭，请重新选择。"
+	var model := author_document_host(target)
+	if not is_instance_valid(model) or not model.design: return "请选择 World、模型或其作者节点。"
 	if not author_model_ready(model, true): return "请先修复模型并等待后台验证完成。"
 	var copy: Dictionary = model.design.tree.duplicate(true)
 	preload("res://addons/godot_mujoco/model/collision_settings.gd").write_world(copy,model.compilation_context().collision_options)
-	DirAccess.make_dir_recursive_absolute(directory.path_join("assets"))
+	if DirAccess.make_dir_recursive_absolute(directory.path_join("assets")) != OK: return "无法创建导出目录"
 	for element in Xml.walk(copy):
 		for key in element.get("attrs", {}):
 			if key not in ["file", "fileleft", "fileright", "fileup", "filedown", "filefront", "fileback"]: continue
 			var original: String = element.attrs[key]
-			var name := FileAccess.get_sha256(original) + "." + original.get_extension()
+			var digest := FileAccess.get_sha256(original)
+			if digest.is_empty(): return "无法读取导出依赖：" + original
+			var name := digest + "." + original.get_extension()
 			if DirAccess.copy_absolute(original, directory.path_join("assets/" + name)) != OK: return "导出依赖失败：" + original
 			element.attrs[key] = "assets/" + name
-	if not model.design.initial_pose.is_empty():
-		var qpos: Array = model.design.compiled_snapshot.get("state",{}).get("qpos",[])
+	if not model.design.initial_pose.is_empty() or not model.design.initial_controls.is_empty():
+		var state: Dictionary = model.design.compiled_snapshot.get("state", {})
+		var values := {"name":Commands.unique_name(copy,"key","author_initial")}
+		if not model.design.initial_pose.is_empty():
+			if not state.has("qpos"): return "缺少当前文档的初始关节状态，请等待验证。"
+			values.qpos = Xml.numeric_text(state.qpos)
+		if not model.design.initial_controls.is_empty():
+			if not state.has("ctrl"): return "缺少当前文档的初始控制状态，请等待验证。"
+			values.ctrl = Xml.numeric_text(state.ctrl)
 		var keyframes := Xml.section(copy,"keyframe",true)
-		keyframes.children.append({"tag":"key","id":Xml.uuid(),"attrs":{"name":Commands.unique_name(copy,"key","author_initial"),"qpos":Xml.numeric_text(qpos)},"children":[]})
+		keyframes.children.append({"tag":"key","id":Xml.uuid(),"attrs":values,"children":[]})
 	var file := FileAccess.open(directory.path_join("model.xml"), FileAccess.WRITE)
 	if not file: return "无法保存导出的 MJCF"
 	file.store_string(Xml.write(copy))
@@ -549,6 +745,14 @@ func execute_editor_design(world: Node, command: Dictionary) -> Dictionary:
 		for node in all_nodes(world):
 			if node is Model and node.design_instance_id == command.get("instance_id", ""): source = node; break
 		if not source: return {"success":false, "error":"找不到要复制的设计模型。"}
+		if _canonical_host(source):
+			var placement: Transform3D = source.transform
+			if command.get("pose") is Transform3D: placement = world.global_transform.affine_inverse() * command.pose
+			else: placement.origin.x += 2.0
+			var result: Dictionary = world.apply_author_command({"op":"duplicate_group", "group_id":source.group_id, "transform":placement, "name":command.get("name", str(source.name) + "_copy")})
+			if not str(result.get("error", "")).is_empty(): return {"success":false, "error":result.error}
+			var view: Variant = world.author_group_view(str(result.get("group_id", "")))
+			return {"success":is_instance_valid(view), "error":"" if is_instance_valid(view) else "复制的模型组尚未发布。", "instance_id":view.design_instance_id if is_instance_valid(view) else ""}
 		var copy: Node3D = source.duplicate()
 		copy.design = source.design.fork()
 		copy.design_instance_id = Xml.uuid()

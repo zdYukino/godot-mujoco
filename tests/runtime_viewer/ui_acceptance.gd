@@ -196,6 +196,8 @@ func run(tree) -> void:
 	check(await test.wait_for(func():return viewer._session.frame.settings.get("bvh_depth",0)==3 and int(viewer.ui.fields.tree_depth.value)==3),"A10 Tree depth widget follows authoritative display settings")
 	viewer.save_view_preferences(true)
 	await test.issue({"action":"tree_depth","value":1})
+	# Exercise the deferred restore after a saved session has requested one.
+	viewer._display_restore_pending = true
 	viewer._restore_display_preferences()
 	var queued_count: int=viewer._preference_commands.size()
 	viewer._restore_display_preferences()

@@ -1,0 +1,72 @@
+<mujoco model="incoming source">
+  <!-- Keep the incoming source comment and custom text through merging. -->
+  <compiler angle="radian" eulerseq="ZYX"/>
+  <option timestep="0.0020" gravity="0 0 -9.810"/>
+  <visual><scale camera=".45" light=".2"/><rgba actuator=".2 .4 .6 .35" joint=".3 .4 .5 1" camera=".5 .6 .7 1" light=".1 .2 .3 1"/></visual>
+  <default>
+    <joint damping="1.3" armature=".15" limited="true"/>
+    <geom density="950" friction=".4 .03 .004" rgba=".2 .6 .8 1"/>
+    <position kp="17" ctrllimited="true" ctrlrange="-2 2"/>
+    <default class="hinges">
+      <joint type="hinge" axis="1 0 0" range="-.6 .7" ref=".1" springref=".05" stiffness="3"/>
+      <default class="soft">
+        <joint damping="1.8"/>
+        <geom type="box" size=".12 .09 .16"/>
+      </default>
+    </default>
+  </default>
+  <asset>
+    <texture name="tex" type="2d" file="res://fixtures/incoming/checker.png"/>
+    <material name="paint" texture="tex" rgba=".3 .4 .5 1"/>
+    <mesh name="tetra" file="res://fixtures/incoming/tetra.obj"/>
+  </asset>
+  <worldbody>
+    <light name="sun" type="directional" pos="0 0 4" dir="0 0 -1" diffuse=".6 .6 .6"/>
+    <geom name="anchor" type="sphere" size=".15" pos="3 0 0"/>
+    <frame name="stage" pos="-.2 .3 .1" euler=".2 -.3 .4">
+      <body name="arm" pos=".2 -.1 1.5" euler="-.4 .1 .3" childclass="soft">
+        <joint name="hinge"/>
+        <geom name="shape" material="paint"/>
+        <geom name="mesh_shape" type="mesh" mesh="tetra" mass=".2"/>
+        <site name="tip" pos="0 .1 .4" size=".03"/>
+        <light name="lamp" type="spot" pos=".1 .2 .3" dir="0 0 -1" cutoff="35"/>
+        <camera name="camera" mode="targetbody" target="floating" pos="1 1 .5"/>
+        <body name="tip_body" pos="0 0 .5" axisangle="1 0 0 .35">
+          <joint name="slide" type="slide" range=".2 .5" ref=".25" springref=".23"/>
+          <geom name="tip_shape" type="sphere" size=".07"/>
+        </body>
+        <body name="ball_body" pos="0 .6 0">
+          <joint name="ball" type="ball" range="0 .65"/>
+          <geom name="ball_shape" type="sphere" size=".08"/>
+        </body>
+      </body>
+    </frame>
+    <body name="floating" pos="1.5 .2 2.2" euler=".1 .2 .3">
+      <freejoint name="free"/>
+      <geom name="floating_shape" type="sphere" size=".13" mass=".5"/>
+    </body>
+    <site name="fresh_site" pos=".5 .6 .7" size=".02"/>
+  </worldbody>
+  <contact>
+    <pair name="pair" geom1="shape" geom2="anchor" friction=".9 .9 .03 .004 .004"/>
+    <exclude name="exclude" body1="arm" body2="floating"/>
+  </contact>
+  <equality><joint name="joint_link" joint1="hinge" joint2="slide" polycoef="0 1 0 0 0"/></equality>
+  <tendon><fixed name="coupler"><joint joint="hinge" coef="1"/><joint joint="slide" coef=".5"/></fixed></tendon>
+  <actuator>
+    <position name="drive" joint="hinge"/>
+    <motor name="pull" tendon="coupler" gear="3"/>
+  </actuator>
+  <sensor>
+    <jointpos name="hinge_pos" joint="hinge"/>
+    <actuatorpos name="drive_pos" actuator="drive"/>
+    <framepos name="site_pos" objtype="site" objname="tip" reftype="body" refname="arm"/>
+    <framequat name="body_quat" objtype="body" objname="tip_body" reftype="body" refname="arm"/>
+    <touch name="touch" site="tip"/>
+    <camprojection name="projection" site="tip" camera="camera"/>
+  </sensor>
+  <custom>
+    <text name="note" data="arm hinge paint are literal incoming text"/>
+    <tuple name="selection"><element objtype="body" objname="arm" prm=".3"/><element objtype="joint" objname="hinge" prm=".4"/></tuple>
+  </custom>
+</mujoco>

@@ -30,18 +30,21 @@ func run(editor: EditorPlugin) -> void:
 	var design: Resource = Author.from_xml('<mujoco><worldbody><body name="arm" pos="0 0 1"><joint name="hinge"/><geom name="ball" size=".1"/></body></worldbody><actuator><motor name="motor" joint="hinge"/></actuator></mujoco>').design
 	var source: Dictionary = design.author_snapshot()
 	check(await SceneBuilder.save(design, "res://ArtifactGates.tscn") == OK, "stale Builder->prepare_tree->save branch succeeds in the actual editor")
-	check(not design.editor_artifact_stamp.is_empty(), "builder's internal accepted replay preserves its new stamp")
 	EditorInterface.open_scene_from_path("res://ArtifactGates.tscn")
 	for frame in 120:
 		await editor.get_tree().process_frame
 		if EditorInterface.get_edited_scene_root() and EditorInterface.get_edited_scene_root().scene_file_path == "res://ArtifactGates.tscn": break
 	var world := EditorInterface.get_edited_scene_root()
 	var model: Node = world.get_node("Model")
+	var saved_source: Dictionary = world.world_design.author_snapshot()
+	check(world.canonical_authoring and model.design == world.world_design and not world.world_design.editor_artifact_stamp.is_empty()
+		and design.matches_author_snapshot(source) and design.editor_artifact_stamp.is_empty(),
+		"saved canonical World and its group share the qualified stamp while the input stays unchanged")
 	check(not model.author_scene.editor_ready() and not editor.author_debugger.models_valid(world), "serialized validation never releases editor/live readiness while verification is pending")
 	check(not editor._build(), "actual F5 build gate refuses pending qualification")
 	check(editor.export_author(model, "res://artifact-pending-export").contains("等待后台验证"), "export refuses pending qualification")
 	if not await settle(editor, model): editor.get_tree().quit(1); return
-	check(model.author_scene.last_artifact_kind == "hit" and model.design.author_snapshot() == source, "actual editor reopen is a source-preserving verified hit")
+	check(model.author_scene.last_artifact_kind == "hit" and world.world_design.matches_author_snapshot(saved_source), "actual editor reopen is a source-preserving verified hit")
 	check(editor._build() and editor.author_debugger.models_valid(world), "F5 and live publication accept the same verified current model")
 	var replay := Artifact.payload(model.design).duplicate(true)
 	replay.geometry[0].color = Color.MAGENTA

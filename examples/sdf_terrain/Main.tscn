@@ -14,7 +14,15 @@
 
 [sub_resource type="Resource" id="Resource_03owx"]
 script = ExtResource("2_trn2v")
+dependencies = {}
 document_id = "53d6f3bde4c47e3c6bfe4007f1b17827"
+format_version = 1
+groups = {}
+initial_controls = {}
+initial_pose = {}
+mesh_options = {}
+provenance = {}
+revision = 0
 tree = {
 "attrs": {},
 "children": [{
@@ -242,6 +250,8 @@ height = 0.24
 [node name="Runtime" type="Node3D" parent="."]
 script = ExtResource("1_lgr22")
 world_design = SubResource("Resource_03owx")
+canonical_authoring = true
+design_instance_id = "example_world_52756e74696d65"
 
 [node name="Map" type="Node3D" parent="Runtime" unique_id=680428593]
 script = ExtResource("1_fos0i")

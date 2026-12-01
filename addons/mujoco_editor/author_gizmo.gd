@@ -7,7 +7,9 @@ func _init() -> void:
 func _redraw(gizmo: EditorNode3DGizmo) -> void:
 	gizmo.clear()
 	var node := gizmo.get_node_3d()
-	var kind: String = node.get("mjcf/type")
+	if not is_instance_valid(node) or node.is_queued_for_deletion(): return
+	var kind: Variant = node.get("mjcf/type")
+	if not kind is String or kind not in ["hinge", "slide", "ball", "free"]: return
 	var points := PackedVector3Array()
 	if kind in ["hinge","slide"]:
 		points = PackedVector3Array([Vector3(0,-.25,0),Vector3(0,.25,0),Vector3(0,.25,0),Vector3(.04,.18,0),Vector3(0,.25,0),Vector3(-.04,.18,0)])

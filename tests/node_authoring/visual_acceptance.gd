@@ -323,6 +323,7 @@ func topology_failure() -> void:
 		if geometry.name=="renamed": geometry.mesh_path="res://missing-visual-mesh.res"
 	model.author_scene.apply_compiled(broken); model.author_scene.build_geometry_step()
 	check(not model.author_scene.geometry_queue.is_empty() and not model.last_error.is_empty() and visual.mesh.get_instance_id()==old_mesh and visual.material_override.get_instance_id()==old_material and visual.transform==old_pose, "failed mesh preparation retains the last valid visual and remains not ready")
+	check(model.author_scene.drain_geometry() == model.last_error, "bounded visual drain returns the failed mesh diagnostic")
 	var world := World.new(); world.add_child(model)
 	check(not world.all_author_visuals_ready(), "runtime readiness stays false for failed current presentation")
 	model.author_scene.apply_compiled(result); check(drain(model),"matching result recovers after preparation failure")
@@ -410,17 +411,38 @@ func queue_lifetime() -> void:
 
 func builder_failure() -> void:
 	var model := fixture(); accept(model,native_result(model))
-	model.design.cached_geometry[0].mesh_path="res://missing-builder-visual.res"
+	var missing_preview := "res://missing-builder-visual.res"
+	model.design.cached_geometry[0].mesh_path = missing_preview
+	var original: Dictionary = model.design.author_snapshot()
 	var built: Node3D = Builder.create(model.design)
-	check(built!=null and not built.last_error.is_empty() and not built.all_author_visuals_ready(), "SceneBuilder create returns a diagnostic world promptly on blocked visual preparation")
-	var error: String=await Builder.prepare_tree(built)
-	check(not error.is_empty(),"SceneBuilder prepare_tree propagates failed presentation instead of spinning")
-	for child in built.get_children():
-		if child is Model and child.author_scene: child.author_scene.shutdown()
+	check(built.canonical_authoring and built.last_error.is_empty() and built.world_design != model.design,
+		"SceneBuilder creates a separate canonical World from the author source")
+	var error: String = await Builder.prepare_tree(built)
+	check(error.is_empty() and built.author_scene.editor_ready() and built.all_author_visuals_ready()
+		and not built.world_design.cached_geometry.is_empty()
+		and built.world_design.cached_geometry[0].mesh_path != missing_preview,
+		"canonical preparation regenerates the obstructed input preview")
+	check(model.design.matches_author_snapshot(original) and model.design.cached_geometry[0].mesh_path == missing_preview,
+		"canonical preparation leaves the caller source and derived preview intact")
 	built.free()
-	check((await Builder.save(model.design,"res://InvalidVisualSaved.tscn"))==ERR_INVALID_DATA and not FileAccess.file_exists("res://InvalidVisualSaved.tscn"),"SceneBuilder save propagates blocked visual failure")
-	check((await Builder.save_playground(model.design,"res://InvalidVisualPlayground.tscn"))==ERR_INVALID_DATA and not FileAccess.file_exists("res://InvalidVisualPlayground.tscn"),"playground save has no null-world cascade or infinite drain on visual failure")
 	dispose(model)
+
+	var unsupported := Author.from_xml('<mujoco><compiler fusestatic="true"/><worldbody/></mujoco>')
+	var rejected := Builder.create(unsupported.design)
+	check(rejected.last_error.contains("fusestatic") and not rejected.world_design,
+		"SceneBuilder create returns a diagnostic World when canonical source composition fails")
+	rejected.free()
+
+	var invalid := Author.from_xml('<mujoco><worldbody><body name="bad"><geom name="bad_geom" size="-1"/></body></worldbody></mujoco>')
+	var unqualified := Builder.create(invalid.design)
+	check(unqualified.last_error.is_empty() and unqualified.world_design != null,
+		"structurally valid source reaches canonical qualification")
+	error = await Builder.prepare_tree(unqualified)
+	check(error.contains("bad_geom") and not unqualified.author_scene.editor_ready(),
+		"SceneBuilder prepare_tree propagates native qualification failure promptly")
+	unqualified.free()
+	check((await Builder.save(invalid.design,"res://InvalidVisualSaved.tscn"))==ERR_INVALID_DATA and not FileAccess.file_exists("res://InvalidVisualSaved.tscn"),"SceneBuilder save refuses failed canonical qualification")
+	check((await Builder.save_playground(invalid.design,"res://InvalidVisualPlayground.tscn"))==ERR_INVALID_DATA and not FileAccess.file_exists("res://InvalidVisualPlayground.tscn"),"playground save refuses failed canonical qualification and leaves no scene")
 
 func run() -> void:
 	identity_pose()

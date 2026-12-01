@@ -1,20 +1,25 @@
 @tool
 extends RefCounted
 ## Document presets, not simulation checkpoints or automatic runtime broadcasts.
-static func signature(document:RefCounted)->String:
- return document.control_signature()
-static func capture(document:RefCounted)->Dictionary:
+static func signature(document:RefCounted,scope:Dictionary={})->String:
+ return document.control_signature(scope)
+static func capture(document:RefCounted,scope:Dictionary={})->Dictionary:
  var drives={}
  for entity in document.inspect().entities:
   if entity.kind!="actuator":continue
-  if entity.name.is_empty() or drives.has(entity.name):return {"error":"Presets require unique named actuators"}
+  var label:String=entity.name
+  if not scope.is_empty():
+   var matches:Array=scope.get("entities",[]).filter(func(member):return member.kind=="actuator" and member.name==entity.name)
+   if matches.is_empty():continue
+   label=matches[0].get("local_name",entity.name)
+  if label.is_empty() or drives.has(label):return {"error":"Presets require unique named actuators"}
   var p=entity.properties
   if p.transmission_type!=0:return {"error":"Control presets support joint transmissions only; tendon/site/other targets are unsupported"}
   var values={"control":p.control}
   if p.type=="position-compatible":values.kp=p.kp
   if p.type!="general/non-PD":values.kv=p.kv
-  drives[entity.name]=values
- var mapping=signature(document)
+  drives[label]=values
+ var mapping=signature(document,scope)
  if mapping.is_empty():return {"error":"Cannot establish a complete model compatibility signature"}
  return {"format":2,"kind":"godot-mujoco-control-preset","mapping":mapping,"drives":drives}
 static func candidate(document:RefCounted,preset:Variant)->Dictionary:

@@ -3,10 +3,12 @@ const Xml = preload("author_xml.gd")
 const Author = preload("author_resource.gd")
 const Collision = preload("collision_settings.gd")
 const Artifact = preload("editor_artifact.gd")
+const Markers = preload("actuator_markers.gd")
 var request: Dictionary
 var source_files := {}
 var verified_preview_files := {}
 var repaired_preview_paths: Array = []
+var captured_sources := {}
 
 func _initialize() -> void:
 	call_deferred("run")
@@ -37,6 +39,7 @@ func run() -> void:
 	quit(0)
 
 func compile_request() -> Dictionary:
+	if request.get("op", "") == "stage_import": return stage_import()
 	if request.get("op", "") == "world": return compile_world()
 	if request.get("op", "") == "mesh_asset": return copy_mesh_asset()
 	var design := Author.new()
@@ -92,14 +95,19 @@ func compile_request() -> Dictionary:
 	dependency_error = stable_dependencies(design, source_observation)
 	if not dependency_error.is_empty(): return {"success":false, "error":dependency_error}
 	if request.get("op") == "capture_preset":
-		var value: Dictionary = preload("res://addons/mujoco_editor/control_presets.gd").capture(document)
+		var value: Dictionary = preload("res://addons/mujoco_editor/control_presets.gd").capture(document, request.get("scope", {}))
 		return {"success":not value.has("error"), "error":value.get("error", ""), "preset":value}
 	if request.get("op") == "preset":
-		var candidate: Dictionary = document.preset_candidate(request.get("preset", {}))
+		var scope: Dictionary = request.get("scope", {})
+		var candidate: Dictionary = document.preset_candidate(request.get("preset", {}), scope)
 		if not candidate.get("error", "").is_empty(): return {"success":false, "error":candidate.error}
 		var kinds := {}
 		for entity in document.inspect().entities:
-			if entity.kind == "actuator": kinds[entity.name] = entity.properties.type
+			if entity.kind != "actuator": continue
+			if scope.is_empty(): kinds[entity.name] = entity.properties.type
+			else:
+				for member in scope.get("entities", []):
+					if member.kind == "actuator" and member.name == entity.name: kinds[member.get("local_name", member.name)] = entity.properties.type
 		return {"success":true, "error":"", "drives":request.preset.drives.duplicate(true), "kinds":kinds}
 	var stats: Array = document.collision_stats()
 	var error := Collision.validate_stats(stats,context.limits)
@@ -107,6 +115,9 @@ func compile_request() -> Dictionary:
 	var path: String = request.directory.path_join("model.mjb")
 	if not document.save_compiled(path): return {"success":false, "error":"Cannot write compiled model"}
 	var description: Dictionary = document.inspect()
+	var actuator_markers := Markers.bind_source(document.actuator_markers(), design)
+	if not str(actuator_markers.get("error", "")).is_empty(): return {"success":false, "error":actuator_markers.error, "author":design.author_snapshot()}
+	if not Markers.payload_valid(actuator_markers): return {"success":false, "error":"Compiler produced incomplete actuator markers", "author":design.author_snapshot()}
 	var geometry: Array = document.geometry()
 	error = Collision.validate_geometry(geometry,description.entities,context.limits)
 	if not error.is_empty(): return {"success":false,"error":error,"author":design.author_snapshot()}
@@ -116,16 +127,22 @@ func compile_request() -> Dictionary:
 	var boundaries := collision_geometry.filter(func(g): return g.get("preview_kind", "") in ["compiled_convex_hull", "analytic_boundary"])
 	geometry_error = cache_visual_meshes(boundaries)
 	if not geometry_error.is_empty(): return {"success":false, "error":geometry_error}
-	var result := {"snapshot":design.portable_snapshot(document.snapshot()), "entities":description.entities, "geometry":geometry, "collision_geometry":collision_geometry, "collision_stats":stats, "compiled_path":path, "mujoco_version":description.version, "repaired_preview_paths":repaired_preview_paths}
+	var result := {"snapshot":design.portable_snapshot(document.snapshot()), "entities":description.entities, "geometry":geometry, "actuator_markers":actuator_markers, "collision_geometry":collision_geometry, "collision_stats":stats, "compiled_path":path, "mujoco_version":description.version, "repaired_preview_paths":repaired_preview_paths}
 	var payload := Artifact.result_payload(result)
 	if not Artifact.payload_complete(payload): return {"success":false, "error":"Compiler produced an incomplete portable preview"}
 	var files := {}
+	var preview_error := ""
 	for file in Artifact.preview_paths(payload):
-		if not FileAccess.file_exists(file): return {"success":false, "error":"Generated preview disappeared: " + str(file)}
+		if not FileAccess.file_exists(file):
+			preview_error = "Generated preview disappeared: " + str(file)
+			break
 		files[file] = FileAccess.get_sha256(file)
-		if verified_preview_files.get(file) != files[file]: return {"success":false, "error":"Generated preview changed during publication: " + str(file)}
+		if verified_preview_files.get(file) != files[file]:
+			preview_error = "Generated preview changed during publication: " + str(file)
+			break
 	dependency_error = stable_dependencies(design, source_observation)
 	if not dependency_error.is_empty(): return {"success":false, "error":dependency_error}
+	if not preview_error.is_empty(): return {"success":false, "error":preview_error, "preview_only":true}
 	result.merge(qualification(design, context, Artifact.make_stamp(design.author_snapshot(), context, payload, files), "compiled", miss_reason))
 	return result
 
@@ -181,7 +198,9 @@ func cache_visual_meshes(geometry: Array) -> String:
 			if not verified_preview_files.has(texture_path):
 				var texture: Texture2D = visual.texture(data)
 				var temporary := directory.path_join("." + texture_hash + "_" + str(hash(request.directory)) + ".tmp.res")
-				if not texture or ResourceSaver.save(texture, temporary, ResourceSaver.FLAG_COMPRESS) != OK: return "Cannot cache visual texture"
+				if not texture: return "Cannot cache visual texture"
+				Artifact.prepare_generated_resource(texture, texture_hash)
+				if ResourceSaver.save(texture, temporary, ResourceSaver.FLAG_COMPRESS) != OK: return "Cannot cache visual texture"
 				if ResourceSaver.set_uid(temporary, texture_hash.left(15).hex_to_int()) != OK or DirAccess.rename_absolute(temporary, texture_path) != OK: return "Cannot publish visual texture"
 				verified_preview_files[texture_path] = FileAccess.get_sha256(texture_path)
 				repaired_preview_paths.append(texture_path)
@@ -193,6 +212,7 @@ func cache_visual_meshes(geometry: Array) -> String:
 			var instance: MeshInstance3D = visual.create(geom)
 			if not instance: return "Cannot create visual geometry: " + str(geom.name)
 			var temporary := directory.path_join("." + fingerprint + "_" + str(hash(request.directory)) + ".tmp.res")
+			Artifact.prepare_generated_resource(instance.mesh, fingerprint)
 			var error := ResourceSaver.save(instance.mesh, temporary, ResourceSaver.FLAG_COMPRESS)
 			instance.free()
 			if error != OK: return "Cannot save visual mesh"
@@ -208,8 +228,27 @@ func cache_visual_meshes(geometry: Array) -> String:
 	return ""
 
 func compile_world() -> Dictionary:
+	var design: Resource
+	var observation := {}
+	if request.get("mode") == "canonical":
+		var definition: Dictionary = request.get("canonical", {})
+		design = Author.new()
+		var restore_error: String = design.restore_author(definition.get("author", {}))
+		if not restore_error.is_empty(): return {"success":false, "error":restore_error}
+		if Artifact.digest(design.author_snapshot()) != definition.get("source_digest") or Artifact.digest(definition.get("context", {})) != definition.get("context_digest"):
+			return {"success":false, "error":"Canonical World source/context identity mismatch"}
+		observation = Artifact.observe_files(design.dependencies.keys())
+		var error := stable_dependencies(design, observation)
+		if not error.is_empty(): return {"success":false, "error":error}
+		var inputs := snapshot_dependencies(design)
+		if not inputs.error.is_empty(): return {"success":false, "error":inputs.error}
+		request.canonical_xml = preload("canonical_runtime.gd").placed_xml(design, definition.context, inputs.paths, definition.world_transform, definition.augmentation_prefix)
+		if request.canonical_xml.is_empty(): return {"success":false, "error":"Cannot construct canonical runtime placement"}
 	var document: RefCounted = ClassDB.instantiate("MjEditorDocument")
 	if not document.compose_author_world(request): return {"success":false, "error":document.get_error()}
+	if design:
+		var dependency_error := stable_dependencies(design, observation)
+		if not dependency_error.is_empty(): return {"success":false, "error":dependency_error}
 	var stats: Array = document.collision_stats()
 	var budget: Dictionary = request.get("limits",Collision.limits())
 	var error := Collision.validate_stats(stats,budget)
@@ -219,19 +258,28 @@ func compile_world() -> Dictionary:
 		if not error.is_empty(): return {"success":false,"error":error}
 	var path: String = request.directory.path_join("world.mjb")
 	if not document.save_compiled(path): return {"success":false, "error":"Cannot write compiled world"}
-	return {"success":true, "error":"", "snapshot":document.snapshot(), "collision_stats":stats, "compiled_path":path, "aliases":request.get("aliases", {}), "reset":request.get("reset", {})}
+	var snapshot: Dictionary = document.snapshot()
+	if design: snapshot = design.portable_snapshot(snapshot)
+	return {"success":true, "error":"", "snapshot":snapshot, "collision_stats":stats, "compiled_path":path, "aliases":request.get("aliases", {}), "reset":request.get("reset", {})}
 
-func expand_includes(tree: Dictionary, directory: String, visited: Dictionary) -> String:
+func expand_includes(tree: Dictionary, directory: String, visited: Dictionary, capture := false) -> String:
 	for child in tree.get("children", []).duplicate():
 		if child.tag == "include":
 			var path: String = directory.path_join(child.attrs.get("file", "")).simplify_path()
 			if visited.has(path): return "Cyclic include: " + path
 			if not FileAccess.file_exists(path): return "Missing include: " + path
-			source_files[path] = FileAccess.get_sha256(path)
-			var parsed := Xml.parse(FileAccess.get_file_as_string(path))
+			var text: String
+			if capture:
+				var source := capture_source(path)
+				if not source.error.is_empty(): return source.error
+				text = source.text
+			else:
+				source_files[path] = FileAccess.get_sha256(path)
+				text = FileAccess.get_file_as_string(path)
+			var parsed := Xml.parse(text)
 			if not parsed.error.is_empty(): return parsed.error
 			visited[path] = true
-			var error := expand_includes(parsed.tree, path.get_base_dir(), visited)
+			var error := expand_includes(parsed.tree, path.get_base_dir(), visited, capture)
 			visited.erase(path)
 			if not error.is_empty(): return error
 			var index: int = tree.children.find(child)
@@ -240,9 +288,51 @@ func expand_includes(tree: Dictionary, directory: String, visited: Dictionary) -
 				tree.children.insert(index, element)
 				index += 1
 		else:
-			var error := expand_includes(child, directory, visited)
+			var error := expand_includes(child, directory, visited, capture)
 			if not error.is_empty(): return error
 	return ""
+
+func bytes_digest(bytes: PackedByteArray) -> String:
+	var hash_context := HashingContext.new()
+	hash_context.start(HashingContext.HASH_SHA256)
+	hash_context.update(bytes)
+	return hash_context.finish().hex_encode()
+
+func capture_source(path: String) -> Dictionary:
+	if not captured_sources.has(path):
+		var input := FileAccess.open(path, FileAccess.READ)
+		if not input: return {"error":"Cannot capture MJCF source: " + path}
+		var bytes := input.get_buffer(input.get_length())
+		if bytes.size() != input.get_length(): return {"error":"MJCF source changed while reading: " + path}
+		captured_sources[path] = bytes
+		source_files[path] = bytes_digest(bytes)
+	return {"error":"", "text":captured_sources[path].get_string_from_utf8()}
+
+func stage_import() -> Dictionary:
+	var path: String = request.get("source", "")
+	var destination: String = request.get("destination", "")
+	if not preload("asset_files.gd").owns_import(destination, request.get("operation_id", ""), request.get("document_id", "")):
+		return {"success":false, "error":"Import asset directory ownership changed"}
+	var captured := capture_source(path)
+	if not captured.error.is_empty(): return {"success":false, "error":captured.error}
+	if source_files[path] != request.get("source_sha256", ""): return {"success":false, "error":"MJCF source changed before import capture"}
+	var parsed := Author.from_xml(captured.text)
+	if not parsed.error.is_empty(): return {"success":false, "error":parsed.error}
+	var design: Resource = parsed.design
+	var error := expand_includes(design.tree, path.get_base_dir(), {path:true}, true)
+	if not error.is_empty(): return {"success":false, "error":error}
+	Xml.ensure_names(design.tree)
+	design.normalize_geometries()
+	var copied := copy_project_dependencies(design, path, destination, captured_sources)
+	if not copied.error.is_empty(): return {"success":false, "error":copied.error}
+	var manifest := source_files.duplicate(true)
+	manifest.merge(design.provenance.assets, true)
+	var project_manifest: Dictionary = design.dependencies.duplicate(true)
+	for original in design.provenance.source_archives: project_manifest[design.provenance.source_archives[original]] = source_files[original]
+	for observed in [manifest, project_manifest]:
+		for file in observed:
+			if not FileAccess.file_exists(file) or FileAccess.get_sha256(file) != observed[file]: return {"success":false, "error":"MJCF source/include/dependency changed while staging: " + str(file)}
+	return {"success":true, "error":"", "author":design.author_snapshot(), "source_manifest":manifest, "project_manifest":project_manifest, "operation_id":request.operation_id, "destination":destination}
 
 func import_source(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path): return {"error":"Missing MJCF source: " + path}
@@ -257,11 +347,12 @@ func import_source(path: String) -> Dictionary:
 	design.normalize_geometries()
 	return copy_project_dependencies(design,path)
 
-func copy_project_dependencies(design: Resource, path: String) -> Dictionary:
+func copy_project_dependencies(design: Resource, path: String, destination_root := "", captured: Dictionary = {}) -> Dictionary:
 	var compiler: Dictionary = Xml.section(design.tree, "compiler", true).attrs
-	var parent: String = "res://mujoco_models/" + path.get_file().get_basename().validate_filename() + "_" + design.document_id.left(12)
+	var parent: String = destination_root if not destination_root.is_empty() else "res://mujoco_models/" + path.get_file().get_basename().validate_filename() + "_" + design.document_id.left(12)
 	if DirAccess.make_dir_recursive_absolute(parent.path_join("assets")) != OK: return {"error":"Cannot create project asset folder"}
 	var files := {}
+	var captured_assets := {}
 	design.dependencies.clear()
 	for element in Xml.walk(design.tree):
 		for key in element.get("attrs", {}):
@@ -272,9 +363,29 @@ func copy_project_dependencies(design: Resource, path: String) -> Dictionary:
 			if compiler.get("strippath", "false") == "true": original = original.get_file()
 			if not original.is_absolute_path(): original = asset_dir.path_join(original) if asset_dir.is_absolute_path() else path.get_base_dir().path_join(asset_dir).path_join(original).simplify_path()
 			if not FileAccess.file_exists(original): return {"error":"Missing MJCF dependency: " + original}
-			var digest := FileAccess.get_sha256(original)
+			var bytes := PackedByteArray()
+			var digest: String
+			if not captured.is_empty():
+				# Repeated declarations of one source path share its captured bytes.
+				# Rereading could admit mixed versions while the manifest kept only
+				# the final digest for that original path.
+				if not captured_assets.has(original):
+					var input := FileAccess.open(original, FileAccess.READ)
+					if not input: return {"error":"Cannot capture MJCF dependency: " + original}
+					var captured_bytes := input.get_buffer(input.get_length())
+					if captured_bytes.size() != input.get_length(): return {"error":"MJCF dependency changed while reading"}
+					captured_assets[original] = captured_bytes
+				bytes = captured_assets[original]
+				digest = bytes_digest(bytes)
+			else: digest = FileAccess.get_sha256(original)
 			var destination: String = parent.path_join("assets/" + digest + "." + original.get_extension())
-			if DirAccess.copy_absolute(original, destination) != OK: return {"error":"Cannot copy MJCF dependency"}
+			if captured.is_empty():
+				if DirAccess.copy_absolute(original, destination) != OK: return {"error":"Cannot copy MJCF dependency"}
+			else:
+				var output := FileAccess.open(destination, FileAccess.WRITE)
+				if not output: return {"error":"Cannot write captured MJCF dependency"}
+				output.store_buffer(bytes)
+				output.close()
 			if FileAccess.get_sha256(destination) != digest: return {"error":"Dependency changed while importing"}
 			element.attrs[key] = destination
 			design.dependencies[destination] = digest
@@ -284,7 +395,14 @@ func copy_project_dependencies(design: Resource, path: String) -> Dictionary:
 	var archives := {}
 	for original in source_files:
 		var archived: String = parent.path_join("sources/" + str(source_files[original]) + "." + str(original).get_extension())
-		if DirAccess.copy_absolute(original,archived) != OK or FileAccess.get_sha256(archived) != source_files[original]: return {"error":"MJCF source/include changed while importing"}
+		if captured.is_empty():
+			if DirAccess.copy_absolute(original,archived) != OK: return {"error":"Cannot archive MJCF source/include"}
+		else:
+			var output := FileAccess.open(archived, FileAccess.WRITE)
+			if not output: return {"error":"Cannot archive captured MJCF source/include"}
+			output.store_buffer(captured[original])
+			output.close()
+		if FileAccess.get_sha256(archived) != source_files[original]: return {"error":"MJCF source/include changed while importing"}
 		archives[original] = archived
 	design.provenance = {"source":path, "assets":files, "source_archive":archives[path], "source_archives":archives}
 	return {"error":"", "design":design}

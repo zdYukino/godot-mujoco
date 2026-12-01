@@ -20,6 +20,13 @@ var builder_started := false
 var builder_done := false
 var builder_error := ""
 
+class PauseProbe:
+	extends "res://addons/godot_mujoco/model/author_scene.gd"
+	var pause_requests := 0
+	func request_pause() -> void:
+		pause_requests += 1
+		super.request_pause()
+
 func compile_async(design: Resource, context: Dictionary) -> void:
 	builder_started = true
 	builder_error = await Builder.compile_design(design, context)
@@ -352,10 +359,21 @@ func run() -> void:
 	check(not model.author_scene.editor_ready(), "validation budget change immediately closes current readiness")
 	ProjectSettings.set_setting("mujoco/authoring/sdf_max_cells_per_world", old_budget)
 	await raw_notifications()
+	await canonical_runtime_notifications()
 	await builder_stale_publication()
 	var savable: Resource = Author.from_xml('<mujoco><worldbody><geom name="box" type="box" size=".1 .2 .3"/></worldbody></mujoco>').design
-	check(await preload("res://addons/godot_mujoco/model/scene_builder.gd").save(savable, "res://artifact-builder.tscn") == OK, "SceneBuilder prepare_tree actually compiles a stale design and saves")
-	check(not savable.editor_artifact_stamp.is_empty() and Artifact.candidate_reason(savable.author_snapshot(), Collision.context(null,savable), Artifact.payload(savable), savable.editor_artifact_stamp).is_empty(), "compiled builder replay preserves the producer's portable stamp")
+	var input_source: Dictionary = savable.author_snapshot()
+	var builder_path := "res://artifact-builder.tscn"
+	check(await preload("res://addons/godot_mujoco/model/scene_builder.gd").save(savable, builder_path) == OK, "SceneBuilder prepare_tree actually compiles a stale design and saves")
+	var saved_scene := ResourceLoader.load(builder_path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	var saved_world := saved_scene.instantiate() as MjRuntimeWorld
+	var saved_design := saved_world.world_design
+	check(saved_world.canonical_authoring and saved_design.document_id != savable.document_id
+		and not saved_design.editor_artifact_stamp.is_empty()
+		and Artifact.candidate_reason(saved_design.author_snapshot(), saved_world.compilation_context(), Artifact.payload(saved_design), saved_design.editor_artifact_stamp).is_empty()
+		and savable.matches_author_snapshot(input_source) and savable.editor_artifact_stamp.is_empty(),
+		"saved canonical World retains the qualified portable stamp and leaves input unchanged")
+	saved_world.free()
 	# Earlier cases deliberately replace/remove and regenerate shared generated
 	# files. Their byte hashes may change even when the repaired data is equal.
 	# Publish the separate portable/reopen fixture only after those mutations.
@@ -440,6 +458,77 @@ func raw_notifications() -> void:
 	for tick in 30: model.author_scene.poll()
 	check(model.author_scene.editor_ready() and model.author_scene.due_ms == 0, "own publication and coalesced follow-up settle without repeated idle jobs")
 	model.author_scene.shutdown(); model.free()
+
+func verify_notification(manager: PauseProbe, worker_script := Service.WorkerPath) -> Dictionary:
+	manager.due_ms = 0
+	var result := await worker(manager._validation_request(), worker_script)
+	manager.compilation_finished(result)
+	return result
+
+func canonical_runtime_notifications() -> void:
+	var bytes := raw_mesh()
+	var timestamp := int(Time.get_unix_time_from_system())
+	write_raw(bytes, timestamp)
+	var source := Author.from_xml('<mujoco><asset><mesh name="raw" file="res://artifact-source.stl" scale="1.11 1 1"/></asset><worldbody><geom name="shape" type="mesh" mesh="raw"/></worldbody></mujoco>')
+	source.design.dependencies = {RAW:FileAccess.get_sha256(RAW)}
+	var scene_builder := preload("res://addons/godot_mujoco/model/scene_builder.gd")
+	var world := scene_builder.create(source.design) as MjRuntimeWorld
+	var manager := PauseProbe.new()
+	world.author_scene.shutdown()
+	world.author_scene = manager
+	manager.initialize(world)
+	var error: String = await scene_builder.prepare_tree(world)
+	check(error.is_empty() and manager.editor_ready(), "canonical file observer fixture reaches qualified readiness: " + error)
+	if not error.is_empty(): world.free(); return
+	var source_before: Dictionary = world.world_design.author_snapshot()
+	var preview: String = Artifact.preview_paths(Artifact.payload(world.world_design))[0]
+	var pauses := manager.pause_requests
+	for notification in ["filesystem scan", "named preview"]:
+		if notification == "filesystem scan": manager._filesystem_changed()
+		else: manager._resources_reimported(PackedStringArray([preview]))
+		check(manager.verification_state == "pending" and not manager.editor_ready() and manager.pause_requests == pauses,
+			"canonical " + notification + " revalidates editor previews without pausing accepted runtime")
+		var result := await verify_notification(manager)
+		drain(world)
+		check(result.get("artifact_kind") == "hit" and manager.editor_ready() and manager.pause_requests == pauses,
+			"verified byte-identical " + notification + " leaves runtime unpaused")
+
+	world.world_design.editor_artifact_stamp = {}
+	manager._resources_reimported(PackedStringArray([preview]))
+	var preview_failure := await verify_notification(manager, "res://artifact_preview_race_worker.gd")
+	check(not preview_failure.get("success", true) and preview_failure.get("preview_only", false)
+		and preview_failure.get("error", "").contains("Generated preview disappeared")
+		and manager.verification_state == "error" and manager.pause_requests == pauses
+		and world.world_design.matches_author_snapshot(source_before),
+		"generated preview loss rejects qualification while preserving the accepted runtime")
+	manager._filesystem_changed()
+	var repaired_preview := await verify_notification(manager)
+	drain(world)
+	check(repaired_preview.get("artifact_kind") == "compiled" and manager.editor_ready() and manager.pause_requests == pauses,
+		"generated preview repairs from unchanged pinned source without a runtime pause")
+
+	var observed := Artifact.observe_files([RAW])
+	var modified := bytes.duplicate(); modified[0] = 73
+	write_raw(modified, timestamp)
+	check(Artifact.observe_files([RAW]) == observed and FileAccess.get_sha256(RAW) != source.design.dependencies[RAW],
+		"canonical dependency mutation preserves the observed size and timestamp")
+	manager._filesystem_changed()
+	check(not manager.editor_ready() and manager.pause_requests == pauses,
+		"canonical ambiguous mutation closes current editor readiness before its byte check")
+	var failed := await verify_notification(manager)
+	check(not failed.get("success", true) and failed.get("error", "").contains("hash mismatch")
+		and manager.verification_state == "error" and manager.pause_requests == pauses + 1
+		and world.world_design.matches_author_snapshot(source_before),
+		"same-size and same-timestamp canonical dependency mismatch pauses runtime and preserves accepted source")
+	write_raw(bytes, timestamp)
+	manager._filesystem_changed()
+	var repaired := await verify_notification(manager)
+	drain(world)
+	check(repaired.get("artifact_kind") == "hit" and manager.editor_ready(), "restored pinned canonical bytes qualify again")
+	pauses = manager.pause_requests
+	manager._resources_reimported(PackedStringArray([RAW]))
+	check(not manager.editor_ready() and manager.pause_requests == pauses + 1, "named canonical source dependency requests immediate runtime pause")
+	world.free()
 
 func finish() -> void:
 	var report := {"checks":checks,"failed":failures.size(),"failures":failures,"evidence":evidence}

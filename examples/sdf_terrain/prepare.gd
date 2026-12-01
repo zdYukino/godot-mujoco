@@ -26,7 +26,9 @@ func run() -> void:
 	world.name="SdfTerrainWorld"
 	var options := Native.options(session.world_settings)
 	if not options.error.is_empty(): printerr(options.error); quit(1); return
-	world.world_design=preload("res://addons/godot_mujoco/model/author_resource.gd").from_xml("<mujoco><compiler angle='radian'/>"+options.xml+"<worldbody/></mujoco>").design
+	var source=preload("res://addons/godot_mujoco/model/author_resource.gd").from_xml("<mujoco><compiler angle='radian'/>"+options.xml+"<worldbody/></mujoco>")
+	var source_error: String=world.configure_author_document(source.design,false)
+	if not source_error.is_empty(): printerr(source_error); quit(1); return
 	world.add_child(scene)
 	var overlays:=Node3D.new(); overlays.name="CollisionPreview"; overlays.visible=false; scene.add_child(overlays)
 	for mesh in session.meshes():

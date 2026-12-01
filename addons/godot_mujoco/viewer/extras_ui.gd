@@ -153,7 +153,10 @@ func remove_extension(key: String) -> void:
 		widget.set_block_signals(true)
 		for node in widget.find_children("*","Node",true,false):
 			node.set_block_signals(true)
-			if node is Control:node.release_focus();node.mouse_filter=Control.MOUSE_FILTER_IGNORE
+			if node is Control:
+				if node.is_inside_tree():
+					node.release_focus()
+				node.mouse_filter=Control.MOUSE_FILTER_IGNORE
 			if node is Window:node.hide()
 		if widget.get_parent():widget.get_parent().remove_child(widget)
 		widget.queue_free()

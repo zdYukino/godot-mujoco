@@ -180,6 +180,7 @@ add_library(godot_mujoco SHARED
     src/register_types.cpp
     src/mj_world.cpp
     src/mj_editor_document.cpp
+    src/mj_actuator_projection.cpp
     src/physics/mj_coordinates.cpp
     src/physics/mj_scene.cpp
     src/physics/mj_runtime_model.cpp
@@ -240,6 +241,11 @@ target_include_directories(godot_mujoco PRIVATE "${MUJOCO_INCLUDE_DIR}" "${CMAKE
 # Test-only access to the active shared world. Normal plugin builds expose none
 # of these methods and do not pay for their timers.
 option(GMJ_VIEWER_BENCHMARK "Build the isolated viewer performance harness (Linux)" OFF)
+option(GMJ_ACTUATOR_PARITY "Build the isolated actuator numerical test bridge" OFF)
+if(GMJ_ACTUATOR_PARITY)
+    target_compile_definitions(godot_mujoco PRIVATE GMJ_ACTUATOR_PARITY)
+    target_sources(godot_mujoco PRIVATE tests/actuator_parity/bridge.cpp)
+endif()
 if(GMJ_VIEWER_BENCHMARK)
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
         message(FATAL_ERROR "The viewer benchmark currently requires Linux/GLX")

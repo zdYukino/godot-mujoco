@@ -5,6 +5,7 @@ extends Node
 ## Worker output consists only of serialized values and an MJB, never objects.
 signal completed(result: Dictionary)
 signal status_changed(status: String)
+signal worker_retiring(process_id: int, generation: String)
 const WorkerPath := "res://addons/godot_mujoco/model/compile_worker.gd"
 var timeout_seconds := 120.0
 var active: Dictionary = {}
@@ -89,7 +90,12 @@ func _finish(result: Dictionary) -> void:
 
 func _terminate(reason: String, notify_result: bool) -> void:
 	if active.is_empty(): return
-	if process_id > 0 and OS.is_process_running(process_id): OS.kill(process_id)
+	if process_id > 0 and OS.is_process_running(process_id):
+		var retiring_id := process_id
+		OS.kill(retiring_id)
+		# Child services exit before their parent controller. Preserve retirement
+		# identity before clearing it, including timeout and silent tree shutdown.
+		worker_retiring.emit(retiring_id, str(active.get("generation", "")))
 	process_id = -1
 	if notify_result: _finish({"success":false, "error":reason, "cancelled":true})
 	else:

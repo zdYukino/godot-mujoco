@@ -21,6 +21,7 @@ static func apply_result(design: Resource, result: Dictionary) -> String:
 	if not error.is_empty(): return error
 	design.cached_entities = result.entities
 	design.cached_geometry = result.geometry
+	design.cached_actuator_markers = result.get("actuator_markers", {}).duplicate(true)
 	design.collision_geometry = result.collision_geometry
 	design.compiled_snapshot = result.snapshot
 	design.collision_stats = result.collision_stats

@@ -12,6 +12,7 @@ func run() -> void:
 	var model: Resource=load(packed.path)
 	var scene_root:=Node3D.new(); scene_root.name="ShapeGallery"
 	var world:=Builder.create(model); world.name="Runtime"; scene_root.add_child(world); world.owner=scene_root
+	if not world.last_error.is_empty(): printerr(world.last_error); scene_root.free(); quit(1); return
 	world.set_meta("example","One shared MuJoCo space; 7 freejoint rigid bodies. Cone = compiled convex mesh, not native cone or SDF.")
 	var camera:=Camera3D.new(); camera.name="Camera"; camera.position=Vector3(8,6,10); camera.look_at_from_position(camera.position,Vector3(.5,1,0)); scene_root.add_child(camera); camera.owner=scene_root
 	var environment:=WorldEnvironment.new(); environment.name="PolyHavenSky"; environment.environment=Environment.new()

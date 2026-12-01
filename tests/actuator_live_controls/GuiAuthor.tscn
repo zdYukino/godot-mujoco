@@ -1,0 +1,5 @@
+[gd_scene format=3]
+
+; Import-only placeholder. prepare.gd replaces it with the real validated
+; two-instance scene before runtime or graphical acceptance.
+[node name="GuiAuthor" type="Node3D"]

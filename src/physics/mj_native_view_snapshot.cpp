@@ -54,7 +54,7 @@ Dictionary MjPhysicsServer3D::scene_native_view_snapshot(const RID &rid, int64_t
   if(m->nflex||m->nskin||m->nmeshface>1000000||m->nmeshvert>600000||m->ntexdata>64*gmj_display::MiB)return fail("Native display asset budget or rigid-model scope exceeded");
   gmj_display::trace("serialize_begin",size,s->revision);
   PackedByteArray bytes;if(bytes.resize(size)!=OK)return fail("Display model allocation failed");mj_saveModel(m,nullptr,bytes.ptrw(),size);out["model"]=bytes;gmj_display::trace("serialize_end",size,s->revision);
-  Array objects;for(const auto &entry:s->imported){Dictionary o;o["rid"]=entry.second->rid;o["prefix"]=String(entry.second->prefix.c_str());objects.append(o);}out["objects"]=objects;
+  Array objects;for(const auto &entry:s->imported){if(entry.second->canonical&&!entry.second->has_committed_pose)continue;Dictionary o;o["rid"]=entry.second->rid;o["prefix"]=String(entry.second->prefix.c_str());o["kind"]=entry.second->canonical?(entry.second->document_owner?"document":"group"):"legacy";o["group_id"]=entry.second->group_id;objects.append(o);}out["objects"]=objects;
  }
  Dictionary options=viewer_options.duplicate();options["backend"]="native";
  Dictionary frame=const_cast<MjPhysicsServer3D*>(this)->scene_viewer_frame(rid,known_revision,options);

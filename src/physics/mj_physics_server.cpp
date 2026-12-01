@@ -3,6 +3,9 @@
 #include "mj_assets.h"
 #include "mj_physics_server.h"
 #include "../viewer/mj_runtime_viewer.h"
+#ifdef GMJ_ACTUATOR_PARITY
+#include "../../tests/actuator_parity/bridge.h"
+#endif
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <algorithm>
 #include <cmath>
@@ -416,6 +419,7 @@ bool MjPhysicsServer3D::rebuild(MjSpace&s,const Dictionary&control_overrides,boo
  s.query_sdf_fields.clear();
  gmj_load_trace::mark("rebuild.old_delete_begin");if(s.data)mj_deleteData(s.data);if(s.model)mj_deleteModel(s.model);gmj_load_trace::mark("rebuild.old_delete_end");
  s.model=model;s.data=data;s.compiled_xml=compiled_xml;s.geom_owners=std::move(mapped);s.imported_query_owners=std::move(imported_query_owners);s.dirty=false;s.last_error="";++s.revision;
+ refresh_actuator_bindings(s);
  for(auto &entry:bodies)if(entry.second->space==s.rid)entry.second->contacts.clear();
  for(auto &entry:bodies){auto&b=*entry.second;if(b.space!=s.rid)continue;std::string name="b"+std::to_string(b.rid.get_id());b.mj_body=mj_name2id(model,mjOBJ_BODY,name.c_str());if(!validate_dynamics)write_body(b);}
  // Validated transactions commit exactly the data already checked above.
@@ -461,16 +465,28 @@ void MjPhysicsServer3D::_step(float dt){
 #ifdef GMJ_VIEWER_BENCHMARK
  GmjBenchmarkTimer benchmark_timer{gmj_benchmark_step_us};
 #endif
+#ifdef GMJ_ACTUATOR_PARITY
+ // Check expiry before queued work, including inactive spaces and server ticks.
+ for(auto &entry:spaces)gmj_actuator_parity_tick(*entry.second);
+#endif
  process_async_worlds();
  for(auto &entry:bodies)entry.second->contacts.clear();
  process_heightfields();
  process_control_commits();
  process_viewer_commands();
  process_world_commands(); // Before stepping, including paused worlds: UI only enqueues snapshots.
+#ifdef GMJ_ACTUATOR_PARITY
+ // Expiry/revocation is serviced even when the server or a space is inactive.
+ for(auto &entry:spaces)gmj_actuator_parity_tick(*entry.second);
+#endif
  if(!active||dt<=0){for(auto&e:spaces){e.second->single_steps=0;complete_world_step(*e.second,"Physics integration inactive or invalid timestep");}return;}last_step=dt;
  // Each Godot fixed tick advances each active space exactly dt. Subdivide, don't
  // accumulate another autonomous clock (MjWorld owns entirely separate models).
- for(auto &entry:spaces){auto&s=*entry.second;if(s.skip_tick){s.skip_tick=false;continue;}if(!s.active)continue;if(s.paused&&s.single_steps==0){gmj_viewer_update_paused(s);continue;}
+ for(auto &entry:spaces){auto&s=*entry.second;if(s.skip_tick){s.skip_tick=false;continue;}if(!s.active)continue;if(s.paused&&s.single_steps==0){
+#ifdef GMJ_ACTUATOR_PARITY
+ if(!gmj_actuator_parity_tick(s))
+#endif
+ gmj_viewer_update_paused(s);continue;}
  if(!rebuild(s)){s.single_steps=0;complete_world_step(s,s.last_error);continue;}
  const double saved_accumulator=s.accumulator;
  int steps;
@@ -516,16 +532,22 @@ void MjPhysicsServer3D::_step(float dt){
  gmj_viewer_before_step(s);
  mj_step(s.model,s.data);if(n==steps-1)collect_contacts(s);
  gmj_viewer_after_step(s);
+#ifdef GMJ_ACTUATOR_PARITY
+ gmj_actuator_parity_sample(s);
+#endif
  if(driven){bool valid=validate_native_hinge_step(s);for(int w=0;w<mjNWARNING;++w)if(s.data->warning[w].number>backup->warning[w].number)valid=false;
   if(!valid){s.paused=true;s.last_error="Native Hinge drive post-step state rejected";drive_failed=true;ERR_PRINT(s.last_error);break;}}
  }
- if(drive_failed){mj_deleteData(s.data);s.data=backup.release();s.accumulator=saved_accumulator;
+ if(drive_failed){mj_deleteData(s.data);s.data=backup.release();s.accumulator=saved_accumulator;++s.state_generation;
   for(auto&old:saved_bodies){old.b->contacts.clear();old.b->callback_pending=old.callback;old.b->sync_pending=old.sync;old.b->environment_valid=old.valid;old.b->integration_step=old.step;old.b->integration_environment=old.env;}
   complete_world_step(s,s.last_error);continue;
  }
  complete_world_step(s);
  gmj_viewer_after_batch(s); // Capture real integration diagnostics before forward overwrites them.
  mj_forward(s.model,s.data);
+#ifdef GMJ_ACTUATOR_PARITY
+ gmj_actuator_parity_post(s);
+#endif
  for(auto &be:bodies){auto&b=*be.second;if(b.space==s.rid){read_body(b);b.force=Vector3();b.torque=Vector3();}}
  }
 }

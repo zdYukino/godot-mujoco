@@ -1,6 +1,6 @@
-# 例程 2：无控制 G1 倒地
+# 例程 2：G1 手动关节驱动
 
-真实 Unitree G1 在同一个 `MjRuntimeWorld` 中自由落下、接触地板。此示例复用第一示例的原始 CC0 HDR、非 VRAM 导入配置、灯光、原创建模的地板和 1 m 网格，并接入共享 MuJoCo 原版运行面板与 F11 Godot 扩展。没有额外中央预览、动画倒地或平衡控制器。
+真实 Unitree G1 的 29 个标量关节各有一个 `position` 驱动，在同一个 `MjRuntimeWorld` 中保留自由基座、重力和地面接触。使用 `gear=1`、`kp=10`、`kv=5` 作为关节响应起点；这不是站立、平衡或行走策略，机器人仍可能倒地。目录名 `g1_passive` 保留，原有场景摆放、地板、地形、手工几何体、HDR、灯光、相机和查看器配置继续使用。
 
 ## 在 Godot 中直接打开
 
@@ -8,7 +8,7 @@
 
 1. 启动 **Godot 4.7.2 .NET 项目管理器**，点击 **导入（Import）**，选择当前仓库的 **examples/g1_passive/project.godot**，点击 **导入并编辑**。
 2. 等待资源导入完成，点击 **运行项目**（F5）。主场景已经配置为 **G1.tscn**，初始是一台机器人。
-3. 观察自由基座 G1 在重力下自然倒地。若初始暂停，按 Space 继续；本例没有站立 / 行走控制。
+3. 若初始暂停，按 Space 继续。在编辑器中选中 `G1_1` 下的 **Actuators** 集合，搜索并选择一个驱动，在实时详情向对应运行实例发送临时位置目标（铰链单位 **rad**）。可从一个肩关节和一个腿关节各 ±0.02 rad 的小幅修改开始；自由基座不会因此自动保持站立。
 4. Tab / Shift+Tab 开关原版面板；F11 打开 Godot 附加功能，F1 帮助，Backspace 初始重置；滚轮缩放、Ctrl+A 模型默认取景。完整快捷键见[运行查看器](../../addons/godot_mujoco/viewer/README.md)。
 5. 点击编辑器的 **停止**（F8）返回，保存场景用 **Ctrl+S**。以后从项目列表直接重开。
 
@@ -20,13 +20,19 @@
 
 ## 当前节点编辑流程
 
-`G1.tscn` 已保存 body / geom / joint 层级、完整作者 XML 和项目内压缩网格；保留现有场景摆放及额外 Heightfield 节点。
+`G1.tscn` 已保存 body / geom / joint 层级、29 个位置驱动和项目内压缩网格；Runtime World 保存唯一作者 XML，G1 与地板 Model 是各自的作用域视图，保留现有场景摆放及额外 Heightfield 节点。每个模型只有一个 Actuators 集合，驱动记录不创建各自的 3D 节点。
 在 Inspector/Gizmo 编辑并 Ctrl+S。F5 后修改会暂停实际物理，由独立 worker 编译后原子提交，完成后手动继续。
 在编辑器中复制模型，支持 Undo 和保存；游戏不再请求修改编辑器设计。
 默认时限 120 秒，允许取消，双 G1 不作为单 G1 验收门槛。
 
+驱动名称为 `<关节名>_position`，控制范围取原生编译关节边界；每个驱动的标量力矩限制取校验后的原始 URDF effort，原有 joint `actuatorfrcrange` 聚合限制单独保留。保存的初始控制按 `gear[0] * q_initial` 生成，当前保存姿态的 29 个标量关节值均为 0；自由基座的初始姿态和模型摆放不作为驱动目标。
+
+集合 Inspector 中的设计参数与初始控制可撤销、保存；实时详情只修改选定运行实例的临时控制，并显示原生确认值。暂停和单步保留临时目标；停止会清除实时绑定，下次运行重新使用保存的初始控制。`reset_initial` 恢复设计初态，运行 checkpoint 重置则恢复其捕获值。示例脚本不会逐帧写入目标，实时调试也不会自动回写设计。
+
+逐步操作、必要检查入口及使用者验收清单见 [G1 关节驱动指南](../../docs/g1-actuators.zh-CN.md)。
+
 下文同步加载和旧 prepare / 热加日志属于历史路径，保留原失败证据，不能解释为当前异步路径或跨宿主热加已通过。
-日常以 `tests/example_projects/run.py` 的单 G1 直接打开验证为准；迁移与同步细节见[节点编辑指南](../../docs/node-authoring.zh-CN.md)。
+旧 passive 检查中的零驱动/倒地断言不适用于当前驱动示例；当前验证入口见下文。迁移与同步细节见[节点编辑指南](../../docs/node-authoring.zh-CN.md)。
 
 ## 开发者：隔离组装与源模型重建
 
@@ -41,7 +47,7 @@ bash examples/g1_passive/prepare.sh
 "$GODOT_BIN" --path "$OUT/project" --rendering-method gl_compatibility
 ```
 
-脚本在独立目录组装已保存的 `G1.tscn`、独立模型包、共用地板 shader 和 HDR，并进行导入。默认直接使用已保存模型，无需重新编译 URDF。仓库不重复存储 HDR，组装时从第一示例复制。`--editor --path "$OUT/project" res://G1.tscn` 可在编辑器打开。运行初始使用场景相机，之后采用共享 MuJoCo 相机逻辑；旧的 F 取景和热添加按钮不再接入。
+脚本在独立目录组装已保存的 `G1.tscn`、G1 项目设置、独立模型包、当前可视资源缓存、共用地板 shader 和 HDR，并进行导入。默认直接使用已保存模型，无需重新编译 URDF。仓库不重复存储 HDR，组装时从第一示例复制。`--editor --path "$OUT/project" res://G1.tscn` 可在编辑器打开。运行初始使用场景相机，之后采用共享 MuJoCo 相机逻辑；旧的 F 取景和热添加按钮不再接入。
 
 需要从原始 URDF 重新构建时：
 
@@ -49,9 +55,9 @@ bash examples/g1_passive/prepare.sh
 REBUILD=1 OUT=/tmp/gmj-g1-rebuild bash examples/g1_passive/prepare.sh
 ```
 
-重新构建会校验原始 manifest，调用 `MjEditorDocument.import_g1(source, true, true)`，打包资源并重新保存 G1 场景。请使用新的独立 OUT，避免覆盖手工修改。`prepare_g1.gd` 明确采用 free-base + relaxed 路径：添加 `floating_base`，不创建合成 position/PD actuator，所有 body 的 gravcomp=0，保留来源被动关节参数。为保持第一示例环境，重力使用 -9.81 m/s²（导入器原默认为 -9.8）；积分器 implicitfast、步长 .002，地板尺寸、摩擦及颜色不变。
+重新构建会校验原始 manifest，调用 `MjEditorDocument.import_g1(source, true, true)`，再由 `g1_actuation.gd` 添加 29 个位置驱动后打包。此路径保留 `floating_base`、gravcomp=0 和来源被动关节参数；不向导入器添加新的机器人控制策略。驱动名和新驱动的源 ID 确定生成，名称/ID 冲突时拒绝，重复调用不复制记录或覆盖已有驱动参数及初始控制。新目标取实际初始关节姿态，控制边界来自原生关节数据，力矩边界来自校验后的 URDF。
 
-初始机器人位于 x=-1.8 m、骨盆 y=.82 m，向侧面倾斜 5°；第二台位于 x=1.8 m、y=.82 m，倾斜 -5°。这是载入姿态的小扰动，用于避免完全对称的理想平衡，并非动画或运行中施力。无控制情况下倒地由真实重力、关节与地面接触产生。
+`REBUILD=1` 只应在新的独立 OUT 中执行：它从生成器的单机种子布局重新组装，不用于重建或覆盖仓库中已有的手工场景。种子位置 x=-1.8 m、骨盆 y=.82 m、侧倾 5°；日常直接打开以保存场景的当前布局为准。重力 -9.81 m/s²、积分器 implicitfast、步长 .002，驱动不会取消重力、接触或自由基座。
 
 ## 旧热添加边界（历史记录，当前界面已停用）
 
@@ -70,6 +76,12 @@ REBUILD=1 OUT=/tmp/gmj-g1-rebuild bash examples/g1_passive/prepare.sh
 天空作者 Greg Zaal / Poly Haven，CC0；详细下载、SHA256 见 [共用素材说明](../_shared/assets/SOURCES.md)，导入设置保留在本工程中（组装后的独立项目说明为 `assets/SOURCES.md`）。网格是项目原创，不包含 NVIDIA 地板 USD 或 MuJoCo 原纹理。
 
 ## 有界验收与资源
+
+当前驱动示例的完整数值、GUI、生命周期及性能验收由使用者执行并反馈；本轮只完成代码和必要检查，未将这些完整门槛标为通过。至少检查：集合中的 29 个名称/关节/增益/范围，肩与腿的临时控制确认，暂停/单步保留目标，停止重启恢复保存值，以及 CRUD / Undo / Ctrl+S / 新进程重开。保留自由基座、重力、接触与手工场景布局，不要求站立、平衡或收敛。
+
+完整验证代码、独立原生参考模型与测试构建参数见 [actuator parity 验证说明](../../tests/actuator_parity/VALIDATION.md)。数值测试使用默认关闭的专用测试原生构建；GUI 与 CPU 性能使用正常未插桩构建，分别记录结果。
+
+以下命令和热加结果是**旧无驱动版本的历史记录**，其中零 actuator、自然倒地和旧热加入口的断言不再代表当前示例的验收，不应直接据此判断新增驱动失败或通过。
 
 ```bash
 OUT=/tmp/gmj-g1-check bash tests/g1_passive/run.sh
