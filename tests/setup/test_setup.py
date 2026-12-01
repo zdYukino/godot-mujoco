@@ -1,4 +1,5 @@
 """CLI contracts with isolated tool stubs; no downloads or native builds."""
+from configparser import ConfigParser
 import hashlib
 import importlib.util
 import json
@@ -279,6 +280,23 @@ class PinConsistencyTests(unittest.TestCase):
             self.assertIn(f'set({name} "{config[key]}"', cmake)
         self.assertIn(f'cmake_minimum_required(VERSION {config["cmake_minimum_version"]})', cmake)
         self.assertIn(config['mujoco_archive_sha256'], cmake)
+
+    def test_linux_export_dependencies_include_pinned_mujoco_runtime(self):
+        config = json.loads((ROOT / 'scripts/ci/toolchain.json').read_text())
+        descriptor = ConfigParser(interpolation=None)
+        with (ROOT / 'addons/godot_mujoco/godot_mujoco.gdextension').open() as source:
+            descriptor.read_file(source)
+        runtime = f'res://addons/godot_mujoco/bin/libmujoco.so.{config["mujoco_version"]}'
+        selectors = [
+            key for key in descriptor['libraries']
+            if key.startswith(('linux.debug.', 'linux.release.'))
+        ]
+        self.assertTrue(selectors)
+        dependencies = descriptor['dependencies']
+        for selector in selectors:
+            with self.subTest(selector=selector):
+                self.assertIn(selector, dependencies)
+                self.assertIn(runtime, json.loads(dependencies[selector]))
 
 
 if __name__ == '__main__':
