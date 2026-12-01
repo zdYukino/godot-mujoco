@@ -42,7 +42,7 @@ critical = [
     'addons/godot_mujoco/viewer/viewer_ui.gd',
     'addons/godot_mujoco/viewer/default_ui.tscn',
     'addons/godot_mujoco/viewer/configuration.gd',
-    'addons/godot_mujoco/viewer/extension_binding.gd',
+    'addons/godot_mujoco/viewer/extension_providers.gd',
     'addons/godot_mujoco/model/scene_builder.gd',
     'addons/godot_mujoco/model/saved_scene_loader.gd',
     'addons/godot_mujoco/viewer/plot.gd',
@@ -75,6 +75,18 @@ for name,flags in commands:
         'ERROR: MjRuntimeViewer: Target is not an MjRuntimeWorld.': 'wrong explicit target reports a reason without hijacking the active component',
         'ERROR: MjRuntimeViewer: UI scene must declare a valid render_region Control.': 'missing custom render region is rejected without silent default UI',
         'ERROR: MjRuntimeViewer: UI render_region must be a positive rectangle inside the target viewport.': 'out-of-bounds custom region is rejected without silent default UI',
+        'ERROR: MjRuntimeViewer Extension Providers [help: SplitProvider]: duplicate provider entry.': 'duplicate provider paths register once and leave the component active',
+        "ERROR: MjRuntimeViewer Extension Providers [help: CollisionProvider]: duplicate extension key 'split_provider'.": 'duplicate provider keys report scoped help and tools failures',
+        "ERROR: MjGodotExtras Extension Providers [tools: CollisionProvider]: duplicate extension key 'split_provider'.": 'duplicate provider keys report scoped help and tools failures',
+        "ERROR: MjRuntimeViewer Extension Providers [help: ProtectedProvider]: duplicate extension key 'manual'.": 'provider conflicts report errors without replacing direct registrations',
+        "ERROR: MjGodotExtras Extension Providers [tools: ProtectedProvider]: duplicate extension key 'manual'.": 'provider conflicts report errors without replacing direct registrations',
+        'ERROR: MjRuntimeViewer Extension Providers [help: MissingProvider]: provider must implement get_viewer_help.': 'invalid provider paths and contracts report scoped errors without blocking panels',
+        'ERROR: MjRuntimeViewer Extension Providers [help: NoMethods]: provider must implement get_viewer_help.': 'invalid provider paths and contracts report scoped errors without blocking panels',
+        'ERROR: MjRuntimeViewer Extension Providers [help: /root]: use a nonempty node path relative to the committed World.': 'invalid provider paths and contracts report scoped errors without blocking panels',
+        'ERROR: MjRuntimeViewer Extension Providers [help: <empty>]: use a nonempty node path relative to the committed World.': 'invalid provider paths and contracts report scoped errors without blocking panels',
+        'ERROR: MjRuntimeViewer Extension Providers [help: SplitProvider:help_reads]: use a nonempty node path relative to the committed World.': 'invalid provider paths and contracts report scoped errors without blocking panels',
+        'ERROR: MjRuntimeViewer Extension Providers [help: BadHelp]: get_viewer_help must return nonempty key, title and text strings.': 'invalid provider paths and contracts report scoped errors without blocking panels',
+        'ERROR: MjGodotExtras Extension Providers [tools: BadTools]: register_extras must return its single registered extension key.': 'invalid provider paths and contracts report scoped errors without blocking panels',
     }
     if name=='runtime' and (a.component_only or a.split_only):
         report_file=out/('report-native.json' if a.native else 'report-godot.json')
@@ -83,6 +95,8 @@ for name,flags in commands:
         for message, assertion in expected_cases.items():
             count=sum(line.strip()==message for line in errors)
             rejected=any(row.get('passed') and row.get('name')==assertion for row in report.get('checks',[]))
+            if rejected and count!=1:
+                raise SystemExit(f'Expected exactly one diagnostic for {assertion}: {message!r}; got {count}')
             if count==1 and rejected:
                 errors=[line for line in errors if line.strip()!=message]
                 expected_records.append({'message':message,'count':count,'assertion':assertion})

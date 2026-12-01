@@ -53,7 +53,9 @@ func run() -> void:
 	var controls:=Node.new(); controls.name="DisplayControls"; controls.set_script(preload("res://g1_controls.gd")); controls.collision_definitions=definitions; world.add_child(controls); controls.owner=world
 	assert((await preload("res://addons/godot_mujoco/model/scene_builder.gd").prepare_tree(world)).is_empty())
 	var scene_root:=Builder.with_runtime_ui(world,"PassiveG1Gallery")
-	Builder.attach_extension(scene_root,scene_root.get_node("RuntimeViewer"),scene_root.get_node("GodotExtras"),NodePath("DisplayControls"))
+	var provider_paths: Array[NodePath]=[NodePath("DisplayControls")]
+	scene_root.get_node("RuntimeViewer").extension_providers=provider_paths
+	scene_root.get_node("GodotExtras").extension_providers=provider_paths
 	var scene:=PackedScene.new(); var error:=scene.pack(scene_root)
 	if error==OK: error=ResourceSaver.save(scene,"res://G1.tscn")
 	scene_root.free(); print("PASSIVE_G1_BUILD ",JSON.stringify({"error":error,"robot_model":packed.path}))

@@ -6,9 +6,12 @@ var extras: Node
 var world: Node3D
 var observations: Array=[]
 var replacement_host: Node
-var live_binding: Node
 var live_provider: Node
 func check(ok: bool, label: String) -> void:test.check(ok,label)
+func provider_paths(values: Array) -> Array[NodePath]:
+	var paths: Array[NodePath]=[]
+	paths.assign(values)
+	return paths
 func ready() -> bool:
 	return extras.status=="ACTIVE" and viewer.status=="ACTIVE" and viewer.read_state().get("presentation",{}).get("ready",false)
 func finish_request(component: Node, id: int, seconds := 10.0) -> Dictionary:
@@ -73,6 +76,7 @@ func run(tree) -> void:
 	check(await test.wait_for(ready,30),"both roles independently re-enable on original authority")
 	await renderer_completion_reentrancy()
 	await provider_routes()
+	await provider_configuration()
 	await disabled_replacement_follow()
 	await duplicate_and_removal()
 	await hud_only_widget_lifetime()
@@ -81,26 +85,41 @@ func run(tree) -> void:
 	observations.append({"native_requested":test.native,"native_actual":world.native_view_active,"world":world.get_instance_id(),"space":world.space.get_id(),"time":world.info().time,"original":viewer.read_state().status,"extras":extras.read_state().status})
 	FileAccess.open(OS.get_environment("GMJ_VIEWER_OUT").path_join("split-evidence.json"),FileAccess.WRITE).store_string(JSON.stringify(observations,"  "))
 	world.stop_native_view()
+	await freed_provider_target()
 	if is_instance_valid(replacement_host):replacement_host.queue_free()
 	test.game_root.queue_free()
 	for unused in 5:await test.process_frame
 
+func freed_provider_target() -> void:
+	extras.enabled=false
+	var doomed: Node3D=world
+	var doomed_ref: WeakRef=weakref(world)
+	var provider: Node=preload("res://split_provider.gd").new()
+	provider.name="RetiringProvider";world.get_parent().add_child(provider)
+	provider.on_help=func():
+		viewer.environment_host=null;viewer.world=null
+		doomed.free()
+	viewer.extension_providers=provider_paths([NodePath("../RetiringProvider")])
+	check(await test.wait_for(func():return provider.help_reads==1 and not is_instance_valid(doomed_ref.get_ref())),"provider callback can retire and free its previously committed World")
+	for unused in 3:await test.process_frame
+	check(viewer.status=="UNBOUND" and viewer._help.is_empty(),"freed provider target is validated before typed access and cannot publish retired help")
+	provider.queue_free()
+
 func provider_routes() -> void:
 	var provider: Node=preload("res://split_provider.gd").new()
 	provider.name="SplitProvider";world.add_child(provider);provider.owner=test.game_root
-	var binding: Node=preload("res://addons/godot_mujoco/viewer/extension_binding.gd").new()
-	binding.name="SplitBinding";binding.viewer=viewer;binding.provider_path=NodePath("SplitProvider")
-	test.game_root.add_child(binding);binding.owner=test.game_root
-	check(await test.wait_for(func():return viewer.ui.extension_help.has("split_provider")),"help-only Binding populates original F1 from explicit World provider")
-	check(provider.help_reads==1 and provider.widget_builds==0 and not extras._extensions.has("split_provider"),"help-only Binding never allocates an unused tool widget")
+	check(viewer.extension_providers.is_empty() and extras.extension_providers.is_empty() and provider.help_reads==0 and provider.widget_builds==0,"empty component provider lists perform no provider work")
+	viewer.extension_providers=provider_paths([NodePath("SplitProvider")])
+	check(await test.wait_for(func():return viewer.ui.extension_help.has("split_provider")),"help-only list populates original F1 from explicit World provider")
+	check(provider.help_reads==1 and provider.widget_builds==0 and not extras._extensions.has("split_provider"),"help-only list never allocates an unused tool widget")
 	extras.enabled=false
 	for unused in 3:await test.process_frame
 	check(viewer.ui.extension_help.has("split_provider") and provider.widget_builds==0 and not is_instance_valid(extras.ui),"help-only provider works with no active Extras UI")
 	extras.enabled=true
 	check(await test.wait_for(ready,30),"Extras re-enables independently before tools-only route")
-	binding.viewer=null;binding.extras=extras
-	check(await test.wait_for(func():return extras._extensions.has("split_provider")),"tools-only Binding populates F11 without a help target")
-	check(not viewer.ui.extension_help.has("split_provider") and provider.help_reads==1,"tools-only Binding removes help without reading it again")
+	viewer.extension_providers=provider_paths([]);extras.extension_providers=provider_paths([NodePath("SplitProvider")])
+	check(await test.wait_for(func():return extras._extensions.has("split_provider")),"tools-only list populates F11 without a help target")
+	check(not viewer.ui.extension_help.has("split_provider") and provider.help_reads==1,"tools-only list removes help without reading it again")
 	var widget: Button=extras._extensions.split_provider.widget
 	check(widget.get_meta("provider_world")==world.get_instance_id(),"tool callback is bound to the actual committed World")
 	viewer.enabled=false
@@ -112,14 +131,14 @@ func provider_routes() -> void:
 	viewer.enabled=true
 	check(await test.wait_for(ready,30),"original re-enables independently before dual provider route")
 	var widget_id := widget.get_instance_id()
-	binding.viewer=viewer
-	check(await test.wait_for(func():return viewer.ui.extension_help.has("split_provider")),"both explicit Binding destinations populate independently")
+	viewer.extension_providers=provider_paths([NodePath("SplitProvider")])
+	check(await test.wait_for(func():return viewer.ui.extension_help.has("split_provider")),"both component provider lists populate independently")
 	check(extras._extensions.split_provider.widget.get_instance_id()==widget_id and is_instance_valid(widget) and not widget.is_blocking_signals(),"adding help destination preserves unrelated tools widget and callbacks")
 	var help_reads: int=provider.help_reads
-	binding.extras=null
+	extras.extension_providers=provider_paths([])
 	check(await test.wait_for(func():return not extras._extensions.has("split_provider")),"removing tools destination detaches its widget")
 	check(viewer.ui.extension_help.has("split_provider") and provider.help_reads==help_reads,"removing tools destination preserves unrelated help route without rereading provider")
-	binding.extras=extras
+	extras.extension_providers=provider_paths([NodePath("SplitProvider")])
 	check(await test.wait_for(func():return extras._extensions.has("split_provider")),"readding tools destination independently creates its widget")
 	var packed := PackedScene.new()
 	check(packed.pack(test.game_root)==OK and ResourceSaver.save(packed,"res://SavedWorld.tscn")==OK,"save the explicit provider and both independent UI routes for real reload")
@@ -127,7 +146,7 @@ func provider_routes() -> void:
 	var old_provider := provider.get_instance_id()
 	widget=extras._extensions.split_provider.widget;widget_id=widget.get_instance_id()
 	var reload: Dictionary=await finish_request(viewer,viewer.execute("reload"),125.0)
-	check(reload.get("success",false),"real saved reload commits with two independent Binding routes")
+	check(reload.get("success",false),"real saved reload commits with two independent provider lists")
 	check(await test.wait_for(func():return ready() and viewer.bound_world==extras.bound_world and viewer.bound_world.get_instance_id()!=old_world,30),"both roles follow the same committed replacement World")
 	world=viewer.bound_world;test.world=world
 	provider=world.get_node("SplitProvider")
@@ -150,11 +169,111 @@ func provider_routes() -> void:
 	check(not reload.get("success",true) and viewer.bound_world==world and extras.bound_world==world and world.get_instance_id()==stable_world_id,"failed real reload preserves both component bindings and old authority")
 	check(extras._extensions.split_provider.widget.get_instance_id()==stable_widget_id and provider.widget_builds==1 and provider.help_reads==1,"failed reload retains existing help and tools without rebuilding callbacks")
 	host.environment_scene=saved_scene
-	binding.viewer=null;binding.extras=null
-	check(await test.wait_for(func():return not viewer.ui.extension_help.has("split_provider") and not extras._extensions.has("split_provider")),"removing both Binding destinations retires only their owned content")
-	binding.viewer=viewer;binding.extras=extras
+	viewer.extension_providers=provider_paths([]);extras.extension_providers=provider_paths([])
+	check(await test.wait_for(func():return not viewer.ui.extension_help.has("split_provider") and not extras._extensions.has("split_provider")),"clearing both lists retires only their owned content")
+	viewer.extension_providers=provider_paths([NodePath("SplitProvider")]);extras.extension_providers=provider_paths([NodePath("SplitProvider")])
 	check(await test.wait_for(func():return viewer.ui.extension_help.has("split_provider") and extras._extensions.has("split_provider")),"restore both live routes before actual destination removal")
-	live_binding=binding;live_provider=provider
+	live_provider=provider
+
+func provider_configuration() -> void:
+	var provider: Node=world.get_node("SplitProvider")
+	var second: Node=preload("res://split_provider.gd").new()
+	second.name="SecondProvider";second.extension_key="second_provider";world.add_child(second)
+	var old_widget: Button=extras._extensions.split_provider.widget
+	var configured: Array[NodePath]=[NodePath("SecondProvider"),NodePath("SplitProvider")]
+	viewer.extension_providers=configured
+	configured.clear()
+	extras.extension_providers=provider_paths([NodePath("SecondProvider")])
+	check(await test.wait_for(func():return viewer.ui.extension_help.size()==2 and extras._extensions.has("second_provider") and not extras._extensions.has("split_provider")),"components support several and different provider lists")
+	check(viewer.extension_providers.size()==2 and viewer.ui.extension_help.keys()==["second_provider","split_provider"],"provider list assignment is copied and preserves configured help order")
+	check(second.help_reads==1 and second.widget_builds==1 and not is_instance_valid(old_widget),"list changes retire old widgets and register each configured role once")
+	var unchanged_help_reads: int=provider.help_reads+second.help_reads
+	extras.extension_providers=provider_paths([NodePath("SecondProvider"),NodePath("SplitProvider")])
+	check(await test.wait_for(func():return extras._extensions.size()==2),"Extras accepts several providers with distinct keys")
+	var first_tool: Control=extras._extensions.second_provider.widget
+	var second_tool: Control=extras._extensions.split_provider.widget
+	check(extras._extensions.keys()==["second_provider","split_provider"] and first_tool.get_parent()==second_tool.get_parent() and first_tool.get_index()<second_tool.get_index() and provider.help_reads+second.help_reads==unchanged_help_reads,"Extras preserves configured widget order without rebuilding Viewer help")
+	viewer.extension_providers=provider_paths([]);extras.extension_providers=provider_paths([])
+	check(await test.wait_for(func():return viewer.ui.extension_help.is_empty() and extras._extensions.is_empty()),"empty lists retire configured help and tools without disabling standard UI")
+	var reads: int=provider.help_reads+second.help_reads
+	var builds: int=provider.widget_builds+second.widget_builds
+	for unused in 4:await test.process_frame
+	check(viewer.status=="ACTIVE" and extras.status=="ACTIVE" and provider.help_reads+second.help_reads==reads and provider.widget_builds+second.widget_builds==builds,"empty active lists perform no ongoing provider calls")
+	reads=second.help_reads;builds=second.widget_builds
+	viewer.enabled=false;extras.enabled=false
+	viewer.extension_providers=provider_paths([NodePath("SecondProvider")]);extras.extension_providers=provider_paths([NodePath("SecondProvider")])
+	viewer.enabled=true;extras.enabled=true
+	check(await test.wait_for(ready,30),"queued disable configure and re-enable activates both configured components")
+	for unused in 4:await test.process_frame
+	check(second.help_reads==reads+1 and second.widget_builds==builds+1,"activation consumes pending list refresh without duplicate provider registration")
+	viewer.extension_providers=provider_paths([]);extras.extension_providers=provider_paths([])
+	check(await test.wait_for(func():return viewer.ui.extension_help.is_empty() and extras._extensions.is_empty()),"clear queued activation configuration before invalid-provider checks")
+	viewer.extension_providers=provider_paths([NodePath("SplitProvider"),NodePath("SplitProvider")])
+	reads=provider.help_reads
+	check(await test.wait_for(func():return provider.help_reads>reads),"duplicate provider configuration is processed")
+	check(provider.help_reads==reads+1 and viewer.status=="ACTIVE","duplicate provider paths register once and leave the component active")
+	check(viewer.ui.extension_help.size()==1 and viewer.status=="ACTIVE","duplicate paths preserve the first registered content")
+	var collision: Node=preload("res://split_provider.gd").new()
+	collision.name="CollisionProvider";world.add_child(collision)
+	# Normal component commands can replace last_error in this same frame. The
+	# runner separately requires every exact scoped diagnostic once per passed case.
+	viewer.extension_providers=provider_paths([NodePath("SplitProvider"),NodePath("CollisionProvider")])
+	extras.extension_providers=provider_paths([NodePath("SplitProvider"),NodePath("CollisionProvider")])
+	check(await test.wait_for(func():return collision.help_reads==1 and collision.widget_builds==1),"duplicate provider keys report scoped help and tools failures")
+	check(viewer.ui.extension_help.split_provider.contains("via SplitProvider") and extras._extensions.split_provider.widget==provider.last_widget and not is_instance_valid(collision.last_widget),"duplicate provider keys keep the first content and dispose only rejected fresh widgets")
+	viewer.extension_providers=provider_paths([]);extras.extension_providers=provider_paths([])
+	check(await test.wait_for(func():return viewer.ui.extension_help.is_empty() and extras._extensions.is_empty()),"clear duplicate configuration before direct registration ownership")
+	viewer.add_help("manual","Direct help","Keep this direct registration")
+	var direct := Button.new();extras.add_extension("manual","Direct tool",direct)
+	var protected: Node=preload("res://split_provider.gd").new()
+	protected.name="ProtectedProvider";protected.extension_key="manual";world.add_child(protected)
+	viewer.extension_providers=provider_paths([NodePath("ProtectedProvider")])
+	extras.extension_providers=provider_paths([NodePath("ProtectedProvider")])
+	check(await test.wait_for(func():return protected.help_reads==1 and protected.widget_builds==1),"provider conflicts report errors without replacing direct registrations")
+	check(viewer.ui.extension_help.manual.contains("Keep this direct registration") and extras._extensions.manual.widget==direct and not is_instance_valid(protected.last_widget),"provider conflicts preserve direct help and live widget ownership")
+	viewer.extension_providers=provider_paths([NodePath("SplitProvider")]);extras.extension_providers=provider_paths([NodePath("SplitProvider")])
+	check(await test.wait_for(func():return viewer.ui.extension_help.has("split_provider") and extras._extensions.has("split_provider")),"valid providers recover after scoped configuration errors")
+	check(viewer.last_error.is_empty() and extras.last_error.is_empty(),"successful provider refresh clears only stale provider feedback")
+	viewer.add_help("split_provider","Direct replacement","Preserve later direct help")
+	var replacement := Button.new();extras.add_extension("split_provider","Direct replacement",replacement)
+	viewer.extension_providers=provider_paths([]);extras.extension_providers=provider_paths([])
+	for unused in 3:await test.process_frame
+	check(viewer.ui.extension_help.split_provider.contains("Preserve later direct help") and extras._extensions.split_provider.widget==replacement and is_instance_valid(direct),"clearing providers cannot delete later direct replacements or unrelated content")
+	viewer.remove_help("manual");viewer.remove_help("split_provider")
+	extras.remove_extension("manual");extras.remove_extension("split_provider")
+	var no_methods := Node.new();no_methods.name="NoMethods";world.add_child(no_methods)
+	var bad_help: Node=preload("res://split_provider.gd").new()
+	bad_help.name="BadHelp";bad_help.malformed_help=true;world.add_child(bad_help)
+	var bad_tools: Node=preload("res://split_provider.gd").new()
+	bad_tools.name="BadTools";bad_tools.extension_key="bad_tools";bad_tools.malformed_tools=true;world.add_child(bad_tools)
+	viewer.extension_providers=provider_paths([NodePath("MissingProvider"),NodePath("NoMethods"),NodePath("/root"),NodePath(""),NodePath("SplitProvider:help_reads"),NodePath("BadHelp")])
+	extras.extension_providers=provider_paths([NodePath("BadTools")])
+	check(await test.wait_for(func():return bad_help.help_reads==1 and bad_tools.widget_builds==1),"invalid provider paths and contracts report scoped errors without blocking panels")
+	check(viewer.status=="ACTIVE" and extras.status=="ACTIVE" and viewer.ui.extension_help.is_empty() and extras._extensions.is_empty() and not is_instance_valid(bad_tools.last_widget),"malformed provider returns retire partial content and callbacks")
+	viewer.extension_providers=provider_paths([]);extras.extension_providers=provider_paths([])
+	for unused in 3:await test.process_frame
+	second.on_help=func():viewer.extension_providers=provider_paths([])
+	viewer.extension_providers=provider_paths([NodePath("SecondProvider")])
+	reads=second.help_reads
+	check(await test.wait_for(func():return second.help_reads==reads+1 and viewer.extension_providers.is_empty() and not viewer.ui.extension_help.has("second_provider")),"provider callback list changes discard retired help results")
+	second.on_help=Callable()
+	second.after_register=func(component: Node):component.enabled=false
+	extras.extension_providers=provider_paths([NodePath("SecondProvider")])
+	check(await test.wait_for(func():return not extras.enabled and extras.status=="DISABLED"),"provider callback can disable its component during registration")
+	for unused in 3:await test.process_frame
+	check(extras._extensions.is_empty() and not is_instance_valid(second.last_widget) and viewer.status=="ACTIVE","reentrant disable retires new tools without affecting original UI")
+	second.after_register=Callable();extras.extension_providers=provider_paths([]);extras.enabled=true
+	check(await test.wait_for(ready,30),"Extras re-enables after a provider registration callback")
+	viewer.extension_providers=provider_paths([NodePath("SecondProvider")]);extras.extension_providers=provider_paths([NodePath("SecondProvider")])
+	check(await test.wait_for(func():return viewer.ui.extension_help.has("second_provider") and extras._extensions.has("second_provider")),"providers register again after reentrant list and lifetime changes")
+	var removed_widget: Button=second.last_widget
+	second.queue_free()
+	for unused in 3:await test.process_frame
+	check(not viewer.ui.extension_help.has("second_provider") and not extras._extensions.has("second_provider") and not is_instance_valid(removed_widget),"provider node removal retires owned help widgets and callbacks")
+	viewer.extension_providers=provider_paths([NodePath("SplitProvider")]);extras.extension_providers=provider_paths([NodePath("SplitProvider")])
+	check(await test.wait_for(func():return viewer.ui.extension_help.has("split_provider") and extras._extensions.has("split_provider")),"restore both saved providers after extended configuration checks")
+	for temporary in [collision,protected,no_methods,bad_help,bad_tools]:temporary.queue_free()
+	check(test.game_root.find_children("*Binding*","Node",true,false).is_empty(),"built-in providers create no hidden Binding nodes")
 
 func duplicate_and_removal() -> void:
 	var session: Node=world._view_session
@@ -169,27 +288,27 @@ func duplicate_and_removal() -> void:
 	extras.queue_free()
 	for unused in 3:await test.process_frame
 	check(not is_instance_valid(session.extras_client) and viewer.status=="ACTIVE" and viewer.get_instance_id()==original_id,"removing Extras leaves original UI and ownership intact")
-	check(viewer.ui.extension_help.has("split_provider") and live_provider.help_reads==help_reads,"freeing live Binding Extras destination preserves original help without rebuilding")
+	check(viewer.ui.extension_help.has("split_provider") and live_provider.help_reads==help_reads,"freeing configured Extras preserves original help without rebuilding")
 	var control: Dictionary=await finish_request(viewer,viewer.execute("control",{"id":0,"value":.17}))
 	check(control.get("success",false) and absf(world.get_node("Robot").state().controls.drive-.17)<1e-8,"original controls still change real state after Extras removal")
 	extras=preload("res://addons/godot_mujoco/viewer/godot_extras.gd").new()
 	extras.name="ReplacementExtras";extras.world=world;extras.restore_preferences=false;test.game_root.add_child(extras);test.extras=extras
 	check(await test.wait_for(ready,30),"independently added replacement Extras binds without recreating original")
-	live_binding.extras=extras
-	check(await test.wait_for(func():return extras._extensions.has("split_provider")),"Binding replaces its freed Extras destination without stale-reference errors")
+	extras.extension_providers=provider_paths([NodePath("SplitProvider")])
+	check(await test.wait_for(func():return extras._extensions.has("split_provider")),"replacement Extras binds its own configured providers")
 	check(viewer.ui.extension_help.has("split_provider") and live_provider.help_reads==help_reads,"rebinding tools after removal leaves existing help untouched")
 	var widget_id: int=extras._extensions.split_provider.widget.get_instance_id()
 	viewer.queue_free()
 	for unused in 3:await test.process_frame
 	check(not is_instance_valid(session.consumer) and extras.status=="ACTIVE","removing original leaves standalone Extras UI and ownership intact")
-	check(extras._extensions.split_provider.widget.get_instance_id()==widget_id,"freeing live Binding original destination preserves existing tool callbacks")
+	check(extras._extensions.split_provider.widget.get_instance_id()==widget_id,"freeing configured original preserves existing tool callbacks")
 	var step: Dictionary=await finish_request(extras,extras.execute("step",{"count":2}))
 	check(step.get("success",false) and absf(world.info().time-time-.004)<1e-8,"Extras steps actual authority after original removal")
 	viewer=preload("res://addons/godot_mujoco/viewer/runtime_viewer.gd").new()
 	viewer.name="ReplacementViewer";viewer.world=world;viewer.restore_preferences=false;test.game_root.add_child(viewer);test.viewer=viewer
 	check(await test.wait_for(ready,30),"independently added original restores presentation alongside existing Extras")
-	live_binding.viewer=viewer
-	check(await test.wait_for(func():return viewer.ui.extension_help.has("split_provider")),"Binding replaces its freed original destination without stale-reference errors")
+	viewer.extension_providers=provider_paths([NodePath("SplitProvider")])
+	check(await test.wait_for(func():return viewer.ui.extension_help.has("split_provider")),"replacement original binds its own configured providers")
 	check(extras._extensions.split_provider.widget.get_instance_id()==widget_id,"rebinding help after removal leaves existing tools untouched")
 
 func disabled_replacement_follow() -> void:

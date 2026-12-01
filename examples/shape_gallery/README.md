@@ -52,16 +52,16 @@ GODOT_BIN="$GODOT_BIN" OUT=/tmp/gmj-gallery-check bash tests/shape_gallery/run.s
 
 ## 手动添加查看器与示例扩展
 
-只需要通用运行面板时，在场景根节点的“添加子节点”中搜索 **MjRuntimeViewer**，与 `Runtime` 并列添加；在 Inspector 将 **World** 指向 `Runtime`，保留默认 **UI Scene**，保存后 F5 即可。无需添加 `DisplayControls` 或 Binding。
+只需要通用运行面板时，在场景根节点的“添加子节点”中搜索 **MjRuntimeViewer**，与 `Runtime` 并列添加；在 Inspector 将 **World** 指向 `Runtime`，保留默认 **UI Scene**，保存后 F5 即可。**Extension Providers** 留空即可，无需添加 `DisplayControls`。
 
 本场景中的组件和辅助节点来自显式保存的示例组合，组件不会自动安装对方：
 
 | 节点 | 来源与用途 | 手动添加方式 |
 |---|---|---|
 | `Runtime/DisplayControls` | 普通 `Node` 挂载本例的 `res://gallery.gd`，提供地板网格和示例帮助 | 添加普通 Node，命名为 DisplayControls，再挂载该脚本；它不是插件全局节点类型 |
-| `GodotExtras` | 独立 `MjGodotExtras`，提供 F11、性能及工具 | 添加子节点搜索 **MjGodotExtras**，将 **World** 指向 Runtime |
-| `ExtensionBinding` | 可选的 `MjViewerExtensionBinding`，分别连接 F1 帮助与 F11 工具 | **Viewer** 指向 RuntimeViewer，**Extras** 指向 GodotExtras，允许仅填一个；**Provider Path** 填 `DisplayControls` |
+| `RuntimeViewer` | 独立 `MjRuntimeViewer`，提供原版面板及 F1 帮助 | 添加子节点搜索 **MjRuntimeViewer**，将 **World** 指向 Runtime；需要本例 F1 帮助时，在 **Extension Providers** 列表添加 `DisplayControls` |
+| `GodotExtras` | 独立 `MjGodotExtras`，提供 F11、性能及工具 | 添加子节点搜索 **MjGodotExtras**，将 **World** 指向 Runtime；需要本例 F11 工具时，在 **Extension Providers** 列表添加 `DisplayControls` |
 
-**Provider Path 相对于各目标组件当前绑定的 World**，不是相对于 ExtensionBinding；World 自己提供接口时填写 `.`。`get_viewer_help()` 返回包含 key/title/text 的字典；`register_extras(extras)` 添加工具并返回注册 key。只连接 F1 时不创建工具控件。Binding 在编辑器中只给出配置提示，F5 后才连接扩展。现有场景已保存这些节点，无需重复添加。没有示例扩展时，MuJoCo 原版面板和快捷键仍然可用。
+两个组件各自的 **Extension Providers** 留空即关闭自动扩展，可配置多个 provider，也可使用不同列表。**列表路径相对于该组件当前提交成功的 World**；World 自己提供接口时填写 `.`。Viewer 只调用 `get_viewer_help()`，返回包含 key/title/text 的字典；Extras 只调用 `register_extras(extras)`，添加工具并返回注册 key。只配置 F1 时不创建工具控件，编辑器预览不执行 provider。成功重载后自动连接新 World，失败时保留旧内容和回调。现有场景已保存两个列表，无需额外连接节点。脚本修改列表时重新赋值，避免原地修改 Array。
 
-场景树和添加菜单中的 `MjRuntimeWorld` 使用地球图标，`MjModelInstance` 使用叠层图标；Body、Joint、Geom、HeightField、DebugDraw、RuntimeViewer、EnvironmentHost 和 Binding 也各有独立形状，便于区分。
+场景树和添加菜单中的 `MjRuntimeWorld` 使用地球图标，`MjModelInstance` 使用叠层图标；Body、Joint、Geom、HeightField、DebugDraw、RuntimeViewer、GodotExtras 和 EnvironmentHost 也各有独立形状，便于区分。

@@ -6,6 +6,7 @@ extends CanvasLayer
 signal target_changed(world: Node3D)
 signal action_finished(request_id: int, result: Dictionary)
 const Configuration = preload("configuration.gd")
+const ExtensionProviders = preload("extension_providers.gd")
 @export var enabled := true:
 	set(value):
 		if enabled==value:return
@@ -31,6 +32,17 @@ const Configuration = preload("configuration.gd")
 @export var preview_in_editor := true
 @export var restore_preferences := true
 @export var preferences_id := ""
+## Optional provider nodes relative to this component's committed World. Empty disables binding.
+## Assign a new list from scripts to refresh; mutating an Array in place does not invoke its setter.
+@export var extension_providers: Array[NodePath] = []:
+	set(value):
+		extension_providers=value.duplicate()
+		if not is_inside_tree():return
+		update_configuration_warnings()
+		if Engine.is_editor_hint():return
+		if _provider_bindings:_provider_bindings.invalidate()
+		if not _provider_refresh_queued:
+			_provider_refresh_queued=true;_flush_extension_providers.call_deferred()
 var ui
 var bound_world: Node3D
 var status := "UNBOUND"
@@ -60,6 +72,9 @@ var _deferred_reload_result := {}
 var _operations := {}
 var _initializing_ui := false
 var _detaching := false
+var _provider_bindings: RefCounted
+var _provider_refresh_queued := false
+var _provider_activation_pending := false
 
 func _ready() -> void:
 	process_mode=Node.PROCESS_MODE_ALWAYS
@@ -77,6 +92,12 @@ func _get_configuration_warnings() -> PackedStringArray:
 	if world==null and environment_host==null:warnings.append("Assign an explicit MjRuntimeWorld or EnvironmentHost target.")
 	if world!=null and environment_host!=null:warnings.append("Choose one target: World or EnvironmentHost, not both.")
 	if ui_scene==null:warnings.append("Assign the component UI PackedScene.")
+	var seen := {}
+	for path in extension_providers:
+		var error: String=ExtensionProviders.path_error(path)
+		if not error.is_empty():warnings.append("Extension Providers: "+error)
+		elif seen.has(path):warnings.append("Extension Providers contains a duplicate path: "+str(path))
+		seen[path]=true
 	return warnings
 func _target_edited() -> void:
 	if not is_inside_tree() or _suspend_target_edits:return
@@ -125,7 +146,21 @@ func _refresh() -> void:
 	_activate_component()
 	if status!="ACTIVE":return
 	_frame_changed(_session.frame.duplicate(true))
-	target_changed.emit(target)
+	_provider_activation_pending=true
+	_refresh_extension_providers()
+func _flush_extension_providers() -> void:
+	# Synchronous activation may already have consumed the queued configuration.
+	if not _provider_refresh_queued:return
+	_refresh_extension_providers()
+func _refresh_extension_providers() -> void:
+	_provider_refresh_queued=false
+	if Engine.is_editor_hint() or not is_inside_tree() or is_queued_for_deletion() or not enabled or status!="ACTIVE" or not is_instance_valid(bound_world):return
+	var target: Node3D=bound_world
+	if not _provider_bindings and not extension_providers.is_empty():_provider_bindings=ExtensionProviders.new(self)
+	if _provider_bindings and not _provider_bindings.refresh(target,extension_providers.duplicate()):return
+	if _provider_activation_pending and enabled and status=="ACTIVE" and bound_world==target and not is_queued_for_deletion():
+		_provider_activation_pending=false
+		target_changed.emit(target)
 func _bound_world_exiting(target: Node3D) -> void:
 	if target!=bound_world:return
 	_target_lost()
@@ -150,6 +185,8 @@ func _detach_runtime(disconnect_host := true, preserve_ui := false, preserve_rel
 	if Engine.is_editor_hint() or _detaching:return
 	_detaching=true
 	status="DISABLED" if not enabled else "UNBOUND"
+	_provider_activation_pending=false
+	if _provider_bindings:_provider_bindings.clear()
 	_cancel_owned_interaction()
 	if not preserve_reload:_cancel_reload()
 	for id in _operations.keys():_finish_operation(id,{"success":false,"error":"Component target changed or disabled","cancelled":true})
@@ -319,6 +356,8 @@ func _handle_global_input(_event: InputEvent,_viewport: Viewport) -> void:pass
 func _component_name() -> String:return "MuJoCo runtime component"
 func _frame_changed(_packet: Dictionary) -> void:pass
 func _model_changing() -> void:pass
+func _extension_role() -> String:return ""
+func _extension_entries() -> Dictionary:return {}
 func _snapshot() -> Dictionary:return {}
 func execute(_action_id: StringName,_arguments: Dictionary = {}) -> int:return 0
 func _cancel_owned_interaction() -> void:pass

@@ -22,7 +22,6 @@
 [ext_resource type="Script" uid="uid://bnxyfu2lq21jp" path="res://addons/godot_mujoco/viewer/configuration.gd" id="21_3b0ty"]
 [ext_resource type="Script" uid="uid://oiq62name8i5" path="res://addons/godot_mujoco/viewer/runtime_viewer.gd" id="viewer_component"]
 [ext_resource type="Script" path="res://addons/godot_mujoco/viewer/godot_extras.gd" id="extras_component"]
-[ext_resource type="Script" uid="uid://8443avn0yo3a" path="res://addons/godot_mujoco/viewer/extension_binding.gd" id="viewer_extension"]
 
 [sub_resource type="Resource" id="Resource_hri7i"]
 script = ExtResource("2_fpfj3")
@@ -2105,14 +2104,10 @@ process_mode = 3
 layer = 80
 script = ExtResource("viewer_component")
 world = NodePath("../Runtime")
+extension_providers = Array[NodePath]([NodePath("DisplayControls")])
 configuration = SubResource("Resource_o7g6l")
-
-[node name="ExtensionBinding" type="Node" parent="." unique_id=935946915 node_paths=PackedStringArray("viewer", "extras")]
-script = ExtResource("viewer_extension")
-viewer = NodePath("../RuntimeViewer")
-extras = NodePath("../GodotExtras")
-provider_path = NodePath("DisplayControls")
 
 [node name="GodotExtras" type="CanvasLayer" parent="." node_paths=PackedStringArray("world")]
 script = ExtResource("extras_component")
 world = NodePath("../Runtime")
+extension_providers = Array[NodePath]([NodePath("DisplayControls")])

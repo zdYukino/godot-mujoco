@@ -21,7 +21,11 @@ func run() -> void:
 	scene_root.add_child(environment); environment.owner=scene_root
 	var sun:=DirectionalLight3D.new(); sun.name="Sun"; sun.rotation_degrees=Vector3(-50,-35,0); sun.light_energy=1.3; sun.shadow_enabled=true; scene_root.add_child(sun); sun.owner=scene_root
 	var controls:=Node.new(); controls.name="DisplayControls"; controls.set_script(preload("gallery.gd")); world.add_child(controls); controls.owner=world
-	Builder.attach_extension(scene_root,Builder.attach_viewer(scene_root,world),Builder.attach_extras(scene_root,world),NodePath("DisplayControls"))
+	var provider_paths: Array[NodePath]=[NodePath("DisplayControls")]
+	var viewer := Builder.attach_viewer(scene_root,world)
+	viewer.extension_providers=provider_paths
+	var extras := Builder.attach_extras(scene_root,world)
+	extras.extension_providers=provider_paths
 	for node in scene_root.find_children("*","Node",true,false): node.owner=scene_root
 	var scene:=PackedScene.new()
 	assert((await preload("res://addons/godot_mujoco/model/scene_builder.gd").prepare_tree(scene_root)).is_empty())

@@ -71,12 +71,6 @@ static func attach_extras(parent: Node, target: Node) -> CanvasLayer:
 	extras.owner=parent.owner if parent.owner else parent
 	return extras
 
-static func attach_extension(parent: Node, viewer: CanvasLayer, extras: CanvasLayer, provider_path: NodePath) -> Node:
-	var binding := preload("../viewer/extension_binding.gd").new()
-	binding.name="ExtensionBinding";binding.viewer=viewer;binding.extras=extras;binding.provider_path=provider_path
-	parent.add_child(binding);binding.owner=parent.owner if parent.owner else parent
-	return binding
-
 static func with_runtime_ui(world: Node3D, scene_name: String) -> Node3D:
 	var root := Node3D.new(); root.name=scene_name
 	world.name="Runtime"; root.add_child(world); world.owner=root

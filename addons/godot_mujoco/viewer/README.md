@@ -21,21 +21,22 @@ Select an editable `MjRuntimeWorld` or `MjEnvironmentHost` in the scene tree and
 press **添加 MuJoCo 运行面板** in the right MuJoCo dock. The preset creates and
 selects a saved, bound `MjRuntimeViewer` sibling, with Undo/Redo. If the target
 already has a viewer, it selects that viewer instead. It adds no Extras, example
-provider, binding, model or camera. Missing/ambiguous/uneditable selection shows a
+provider, model or camera. Missing/ambiguous/uneditable selection shows a
 reason. A target that is itself the scene root needs an ordinary parent first;
 the preset never silently restructures the scene.
 
 For manual authoring, search **MjRuntimeViewer** or **MjGodotExtras** in **Add
 Child Node**, place it beside the target and assign exactly one Inspector target.
 Keep the default **UI Scene**, save and run F5. Each node independently exposes
-**Enabled**, **UI Scene**, **UI Theme**, configuration and pure editor preview.
-The standard UI needs no `DisplayControls` or Binding child.
+**Enabled**, **UI Scene**, **UI Theme**, **Extension Providers**, configuration and
+pure editor preview. The standard UI needs no `DisplayControls` or extension
+provider; leave the provider list empty.
 
 Public MuJoCo node types have different scene-tree/Create Node icons: a globe for
 `MjRuntimeWorld`, layers for `MjModelInstance`, a cube for `MjBody3D`, linked circles
 for `MjJoint3D`, shapes for `MjGeom3D`, terrain for `MjStaticHeightField`, and a
-crosshair for `MjDebugDraw`. The viewer uses a monitor, Extras a controls icon, `MjEnvironmentHost` an
-inset viewport, and `MjViewerExtensionBinding` a chain link.
+crosshair for `MjDebugDraw`. The viewer uses a monitor, Extras a controls icon and
+`MjEnvironmentHost` an inset viewport.
 
 ## Author and customize
 
@@ -96,12 +97,13 @@ or a viewer-generated child. In ShapeGallery it is a plain `Node` with
 example's floor grid and help text. It therefore does not appear as
 "DisplayControls" in Add Child Node. Other projects supply their own scripts.
 
-Saved example tools connect through an explicit `MjViewerExtensionBinding`.
-Assign **Viewer** for F1 help, **Extras** for F11 widgets, or both. Set **Provider
-Path** relative to each destination's committed World (`DisplayControls` in
-ShapeGallery, `.` when the World itself supplies the provider), never relative to
-the Binding. Binding may be a sibling of both components and does no provider
-work in the editor.
+Set each component's **Extension Providers** list directly in the Inspector.
+Each entry is a `NodePath` relative to that component's committed World
+(`DisplayControls` in ShapeGallery, `.` when the World itself supplies the
+provider), not relative to the component or Host. An empty list performs no
+provider work. Configure the Viewer list for F1 help and the Extras list for F11
+widgets; the lists may differ and accept several providers in order. No additional
+scene node is needed. Editor preview never invokes a provider.
 
 Providers implement independent methods:
 
@@ -116,18 +118,39 @@ func register_extras(extras: MjGodotExtras) -> String:
     return "my_example"
 ```
 
-Native-only help does not construct unused tool widgets. Each binding follows
-its destination's successful committed-world replacement and retires old
-callbacks; failed reload preserves the previous world and tools. Removing a
-binding removes only its content. Example grid/drive/SDF behavior remains in the
-example script.
+Viewer-only help does not construct unused tool widgets. Each component follows
+its successful committed-world replacement and retires old provider callbacks;
+failed reload preserves the previous world and tools. Clearing the list or
+disabling/removing the component retires its provider content independently of
+the other role. Example grid/drive/SDF behavior remains in the example script.
+Invalid providers and duplicate paths/keys report scoped diagnostics without
+replacing another registration or stopping the standard panels.
 
 Programmatic composition uses `SceneBuilder.attach_viewer(parent, target)`,
-`attach_extras(parent, target)` and optional
-`attach_extension(parent, viewer, extras, provider_path)`. Either extension
-destination may be null. `with_runtime_ui(world)` is the explicit convenience
-constructor for a neutral root plus both components; `with_viewer` is removed.
-Plain physics scene creation installs neither UI.
+`attach_extras(parent, target)` and assignment to each component's list:
+
+```gdscript
+var provider_paths: Array[NodePath] = [NodePath("DisplayControls")]
+var viewer := SceneBuilder.attach_viewer(parent, world)
+viewer.extension_providers = provider_paths
+var extras := SceneBuilder.attach_extras(parent, world)
+extras.extension_providers = provider_paths
+```
+
+Assign a new list to change runtime configuration; in-place Array mutations do
+not invoke the exported setter. Assign a typed local when working through a
+`Node` or `CanvasLayer` reference. To clear the list:
+
+```gdscript
+var no_providers: Array[NodePath] = []
+viewer.extension_providers = no_providers
+```
+
+`with_runtime_ui(world, scene_name)` explicitly
+creates a neutral root plus both components, with empty provider lists. Plain
+physics scene creation installs neither UI. The direct `add_help/remove_help`
+and `add_extension/remove_extension` APIs remain available for script-owned
+content.
 
 ## Controls
 

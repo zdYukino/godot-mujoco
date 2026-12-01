@@ -37,11 +37,14 @@ func _detach_ui(preserve: bool) -> void:
 	ui.runtime_world=null;ui.frame={};ui.catalog={};ui.details={}
 	if not preserve:ui.hide();ui.queue_free();ui=null
 func add_help(key: String,title: String,text: String) -> void:
-	_help[key]={"title":title,"text":text}
+	if _provider_bindings and not _provider_bindings.admit(key):return
+	_help[key]={"title":title,"text":text,"_provider":_provider_bindings.token() if _provider_bindings else 0}
 	if is_instance_valid(ui):ui.add_help(key,title,text)
 func remove_help(key: String) -> void:
 	_help.erase(key)
 	if is_instance_valid(ui):ui.remove_help(key)
+func _extension_role() -> String:return "help"
+func _extension_entries() -> Dictionary:return _help
 func _create_ui(preview: bool) -> bool:
 	if is_instance_valid(ui):return true
 	if not ui_scene:return _fail("Assign a UI PackedScene.")

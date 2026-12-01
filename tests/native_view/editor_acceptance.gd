@@ -76,6 +76,75 @@ func component_preview() -> void:
 		var packed := PackedScene.new();packed.pack(preview)
 		check(packed.get_state().get_node_count()==1,"editor does not serialize internal preview UI children "+str(custom))
 	await extras_preview()
+	await extension_provider_preview()
+
+func add_editor_providers(world: Node, scene_root: Node) -> void:
+	for provider_name in ["EditorProvider","SecondProvider"]:
+		var provider := preload("res://editor_provider.gd").new()
+		provider.name=provider_name
+		world.add_child(provider);provider.owner=scene_root
+
+func provider_calls_are_zero(world: Node) -> bool:
+	for provider_name in ["EditorProvider","SecondProvider"]:
+		var provider := world.get_node(provider_name)
+		if provider.help_reads!=0 or provider.widget_builds!=0:return false
+	return true
+
+func has_saved_provider_property(component: Node) -> bool:
+	var fields := component.get_property_list().filter(func(field):return field.name=="extension_providers")
+	if fields.size()!=1:return false
+	var field: Dictionary=fields[0]
+	var paths: Array=component.get("extension_providers")
+	return field.type==TYPE_ARRAY and (int(field.usage)&PROPERTY_USAGE_EDITOR)!=0 and (int(field.usage)&PROPERTY_USAGE_STORAGE)!=0 and paths.is_typed() and paths.get_typed_builtin()==TYPE_NODE_PATH
+
+func inspector_shows_provider_property(component: Node) -> bool:
+	var inspector := EditorInterface.get_inspector()
+	if inspector.get_edited_object()!=component:return false
+	for property in inspector.find_children("*","EditorProperty",true,false):
+		if property.get_edited_property()==&"extension_providers" and property.is_visible_in_tree():return true
+	return false
+
+func inspect_provider_property(component: Node, label: String) -> void:
+	check(has_saved_provider_property(component),"Inspector metadata exposes a saved typed NodePath provider list "+label)
+	EditorInterface.inspect_object(component)
+	# Preset authoring leaves the MuJoCo dock tab active. Inspecting an object
+	# updates the Inspector's content without bringing its dock to the front.
+	var inspector_dock: Node=EditorInterface.get_inspector()
+	while inspector_dock and not inspector_dock is EditorDock:inspector_dock=inspector_dock.get_parent()
+	if inspector_dock:inspector_dock.make_visible()
+	check(await wait_for(func():return inspector_shows_provider_property(component),10),"actual Inspector displays Extension Providers "+label)
+
+func extension_provider_preview() -> void:
+	var authored := Node3D.new();authored.name="ProviderPreview"
+	var world := preload("res://addons/godot_mujoco/model/runtime_world.gd").new()
+	world.name="Runtime";authored.add_child(world);world.owner=authored
+	add_editor_providers(world,authored)
+	var ordered_paths: Array[NodePath]=[NodePath("EditorProvider"),NodePath("SecondProvider")]
+	var second_paths: Array[NodePath]=[NodePath("SecondProvider")]
+	var no_paths: Array[NodePath]=[]
+	for script_path in ["runtime_viewer.gd","godot_extras.gd"]:
+		var component: Node=load("res://addons/godot_mujoco/viewer/"+script_path).new()
+		component.name="RuntimeViewer" if script_path=="runtime_viewer.gd" else "GodotExtras"
+		component.world=world;component.extension_providers=ordered_paths
+		authored.add_child(component);component.owner=authored
+	var saved := PackedScene.new();saved.pack(authored)
+	check(ResourceSaver.save(saved,"res://ProviderPreview.tscn")==OK,"save both configured provider-list preview components")
+	authored.free()
+	EditorInterface.open_scene_from_path("res://ProviderPreview.tscn")
+	if not check(await wait_for(func():return EditorInterface.get_edited_scene_root()!=null and EditorInterface.get_edited_scene_root().scene_file_path=="res://ProviderPreview.tscn"),"open actual editor scene with configured providers"):return
+	var root := EditorInterface.get_edited_scene_root()
+	world=root.get_node("Runtime")
+	for component_name in ["RuntimeViewer","GodotExtras"]:
+		var component := root.get_node(component_name)
+		check(await wait_for(func():return is_instance_valid(component.ui)),"configured provider list retains pure UI preview "+component_name)
+		check(component.extension_providers==ordered_paths,"saved provider list order survives editor open "+component_name)
+		await inspect_provider_property(component,component_name)
+		component.extension_providers=second_paths
+		component.extension_providers=no_paths
+		check(component.bound_world==null and component._session==null and not component.is_processing_input(),"provider preview starts no runtime ownership "+component_name)
+	for unused in 5:await plugin.get_tree().process_frame
+	check(provider_calls_are_zero(world),"editor preview and provider-list edits never call help or widget providers")
+
 func extras_preview() -> void:
 	var inherited_text := """[gd_scene load_steps=2 format=3]
 [ext_resource type="PackedScene" path="res://addons/godot_mujoco/viewer/extras_ui.tscn" id="1"]
@@ -181,6 +250,7 @@ func component_preset() -> void:
 		preset.add_button.pressed.emit()
 		check(root.get_child_count() == count + 1 and EditorInterface.get_selection().get_selected_nodes() == [viewer], "duplicate preset selects existing same-target panel " + target_name)
 	await add_child_dialog_checks(root)
+	await provider_list_authoring_checks(root)
 	check(EditorInterface.save_scene() == OK, "editor saves preset-authored scene")
 	# A root World has no persistent sibling location: reject rather than reroot it.
 	var root_world := preload("res://addons/godot_mujoco/model/runtime_world.gd").new()
@@ -257,6 +327,9 @@ func add_child_dialog_checks(root: Node) -> void:
 		if type_name=="MjRuntimeUiClient":
 			check(item==null or not item.is_selectable(0),"internal abstract runtime client is not creatable from Add Child Node")
 			continue
+		if type_name=="MjViewerExtensionBinding":
+			check(item==null,"removed extension Binding is absent from actual Add Child Node")
+			continue
 		if not check(item!=null and item.is_selectable(0),"actual Add Child Node search lists selectable "+type_name):
 			print("CREATE_DIALOG_SEARCH ",search.get_path()," ",search.text)
 			for tree in dialog.find_children("*","Tree",true,false):print("CREATE_DIALOG_TREE ",tree.get_path()," ",JSON.stringify(tree_type_labels(tree.get_root())))
@@ -271,7 +344,7 @@ func add_child_dialog_checks(root: Node) -> void:
 			var digest := HashingContext.new();digest.start(HashingContext.HASH_SHA256);digest.update(icon.get_image().get_data());icons[type_name]=digest.finish().hex_encode()
 		await RenderingServer.frame_post_draw
 		check(dialog.get_viewport().get_texture().get_image().save_png(output.path_join("editor-add-node-"+type_name+".png"))==OK,"capture built-in Add Child Node result "+type_name)
-	check(icons.size()==3 and icons.values()[0]!=icons.values()[1] and icons.values()[0]!=icons.values()[2] and icons.values()[1]!=icons.values()[2],"original viewer, Extras and Binding menu icons are distinct")
+	check(icons.size()==2 and icons.values()[0]!=icons.values()[1],"original viewer and Extras menu icons are distinct")
 	var count := root.get_child_count()
 	dialog.get_ok_button().pressed.emit()
 	if not check(await wait_for(func():return root.get_child_count()==count+1),"actual CreateDialog creates selected MjGodotExtras"):return
@@ -286,6 +359,25 @@ func add_child_dialog_checks(root: Node) -> void:
 	extras.world=root.get_node("Runtime")
 	EditorInterface.mark_scene_as_unsaved()
 
+func provider_list_authoring_checks(root: Node) -> void:
+	var world := root.get_node("Runtime")
+	add_editor_providers(world,root)
+	var viewers := root.get_children().filter(func(node):return node is MjRuntimeViewer)
+	for viewer in viewers:
+		check(viewer.extension_providers.is_empty(),"new original component has no automatic providers")
+		var provider_paths: Array[NodePath]=[NodePath("EditorProvider")]
+		if viewer.world==world:provider_paths.append(NodePath("SecondProvider"))
+		viewer.extension_providers=provider_paths
+		await inspect_provider_property(viewer,"saved original "+str(viewer.name))
+	var extras: Node=root.get_children().filter(func(node):return node is MjGodotExtras)[0]
+	check(extras.extension_providers.is_empty(),"new Extras component has no automatic providers")
+	var extras_paths: Array[NodePath]=[NodePath("SecondProvider")]
+	extras.extension_providers=extras_paths
+	await inspect_provider_property(extras,"saved Extras")
+	for unused in 5:await plugin.get_tree().process_frame
+	check(provider_calls_are_zero(world),"editor authoring and Inspector selection do not execute configured providers")
+	EditorInterface.mark_scene_as_unsaved()
+
 func component_preset_reopen() -> void:
 	await preset_editor_ready()
 	EditorInterface.open_scene_from_path("res://PresetAcceptance.tscn")
@@ -295,6 +387,13 @@ func component_preset_reopen() -> void:
 	check(viewers.size()==2 and viewers.all(func(node): return node.owner==root and ((node.world==root.get_node("Runtime") and node.environment_host==null) or (node.environment_host==root.get_node("EnvironmentHost") and node.world==null))), "fresh editor retains both independently saved World and Host bindings")
 	var extras_nodes := root.get_children().filter(func(node):return node is MjGodotExtras)
 	check(extras_nodes.size()==1 and extras_nodes[0].owner==root and extras_nodes[0].world==root.get_node("Runtime"),"fresh editor retains CreateDialog-authored Extras and explicit target")
+	for viewer in viewers:
+		var expected: Array[NodePath]=[]
+		expected.assign([NodePath("EditorProvider"),NodePath("SecondProvider")] if viewer.world==root.get_node("Runtime") else [NodePath("EditorProvider")])
+		check(viewer.extension_providers==expected,"fresh editor retains independent saved original provider lists "+str(viewer.name))
+	var extras_paths: Array[NodePath]=[NodePath("SecondProvider")]
+	check(extras_nodes.size()==1 and extras_nodes[0].extension_providers==extras_paths,"fresh editor retains independently saved Extras provider list")
+	check(provider_calls_are_zero(root.get_node("Runtime")),"fresh editor reopen never invokes saved extension providers")
 	EditorInterface.get_selection().clear();EditorInterface.get_selection().add_node(root.get_node("Runtime"))
 	plugin.reveal_scope(0);plugin.view_controls.runtime_panel_preset.refresh()
 	for unused in 10:await plugin.get_tree().process_frame

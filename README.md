@@ -181,7 +181,7 @@ cmake --build build-linux --parallel 2
 
 两个组件分别支持可继承 `.tscn`、Theme、功能配置和纯编辑器预览，个人偏好按角色与组件隔离。原版组件拥有占位/叠加 3D 布局；Extras 只提供 2D 叠加与浮窗，不接管相机。按钮、快捷键和组件命令遵守场景功能限制。C# 分别使用 `ViewerHandle.Bind(viewer)` 与 `ExtrasHandle.Bind(extras)`；旧混合接口不保留兼容层。详见[组件说明](addons/godot_mujoco/viewer/README.md)。
 
-示例 `DisplayControls` 保持示例自有脚本。显式 `ExtensionBinding` 的 Viewer 路由调用 `get_viewer_help()` 取得 F1 文本，Extras 路由调用 `register_extras()` 注册 F11 控件；两条路由可单独配置，并跟随各自提交成功的 World。只使用原版帮助时不会创建闲置工具控件。
+示例 `DisplayControls` 保持示例自有脚本。两个组件分别在 Inspector 的 **Extension Providers** 列表配置扩展，留空即关闭自动扩展；列表路径相对于该组件当前提交成功的 World，例如 `DisplayControls`，World 自己提供接口时填 `.`。Viewer 只调用 `get_viewer_help()` 取得 F1 文本，Extras 只调用 `register_extras()` 注册 F11 控件；各自跟随成功的 World 切换，失败重载保留原有内容。只使用原版帮助时不会创建闲置工具控件，无需额外连接节点。
 
 两种渲染均使用 MuJoCo 3.16 的相机、拾取和扰动 API，并按原版 simulate 组织左右面板。**Tab** 显隐左侧原版菜单，**Shift+Tab** 显隐右侧 Joint / Control / Equality；Alt+分组字母折叠对应组。**F1 / F2 / F3 / F4** 分别开关原版 Help / Info / Profiler / Sensors 叠加。**F11** 仅打开可拖动、缩放的 **Godot 附加功能**浮窗，提供渲染后端、FPS/系统性能、示例扩展和附加工具。菜单显隐不暂停仿真；编辑器原有操作不变。
 

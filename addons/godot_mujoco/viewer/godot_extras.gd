@@ -177,10 +177,11 @@ func _get_extension_holder() -> Control:
 	return _extension_holder
 func add_extension(key: String,title: String,widget: Control) -> void:
 	if not is_instance_valid(widget):last_error="Extension widget must be a valid Control.";return
+	if _provider_bindings and not _provider_bindings.admit(key,widget):return
 	if _extensions.has(key):
 		if _extensions[key].widget==widget:return
 		remove_extension(key)
-	_extensions[key]={"title":title,"widget":widget}
+	_extensions[key]={"title":title,"widget":widget,"_provider":_provider_bindings.token() if _provider_bindings else 0}
 	if is_instance_valid(ui) and ui.extras_sections.has("Examples"):ui.add_extension(key,title,widget)
 	else:
 		if widget.get_parent():widget.get_parent().remove_child(widget)
@@ -194,6 +195,8 @@ func remove_extension(key: String) -> void:
 		if widget.get_parent():widget.get_parent().remove_child(widget)
 		widget.queue_free()
 	_extensions.erase(key)
+func _extension_role() -> String:return "tools"
+func _extension_entries() -> Dictionary:return _extensions
 func _renderer_dispatch_valid(target: Node3D,session: Node,generation: int) -> bool:
 	if status=="ACTIVE" and enabled and not is_queued_for_deletion() and is_instance_valid(target) and not target.is_queued_for_deletion() and bound_world==target and is_instance_valid(session) and _session==session and generation==_renderer_dispatch_generation:return true
 	last_error="Renderer request interrupted by component lifetime, target or newer request."
