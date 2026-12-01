@@ -60,6 +60,7 @@ var _verification_active := false
 var _recheck_pending := false
 var _staged_compiled: Dictionary = {}
 var _request_uses_staged := false
+var _keep_runtime_during_file_recheck := false
 
 func initialize(model: Node3D, reuse_existing := true) -> void:
 	_disconnect_design()
@@ -71,6 +72,7 @@ func initialize(model: Node3D, reuse_existing := true) -> void:
 	_reuse_existing = reuse_existing
 	verification_state = "unverified"
 	_verification_active = false; _recheck_pending = false; _staged_compiled = {}
+	_keep_runtime_during_file_recheck = false
 	_scheduled_source = {}; _request_source = {}; _file_observation = {}
 	_source_paths = []
 	compile_token = Xml.uuid(); due_ms = 0
@@ -224,25 +226,33 @@ func _filesystem_changed() -> void:
 	# second-resolution timestamp, including raw non-imported dependencies.
 	# An ambiguous notification therefore requires a bounded file recheck.
 	# A production reply can seed that follow-up without compiling twice.
-	_file_notification()
+	_file_notification(false)
 
-func _file_notification() -> void:
+func _file_notification(source_changed := true) -> void:
+	# Editor refocus can report generated preview files. Keep the committed
+	# canonical world active while verifying the pinned source bytes in the worker.
+	var keep_runtime := canonical_host() and not source_changed
 	_dependency_generation += 1
 	_retire_geometry(true)
 	if _verification_active:
 		_recheck_pending = true
 		verification_state = "pending"
 		compiled_status = "等待文件变化后的后台验证"
-		request_pause(); changed()
-	else: queue_compile()
+		if not keep_runtime:
+			_keep_runtime_during_file_recheck = false
+			request_pause()
+		changed()
+	else: queue_compile(keep_runtime)
 
 func _resources_reimported(paths: PackedStringArray) -> void:
 	if _closed or not is_instance_valid(host) or not host.design: return
+	var preview_changed := false
 	for path in paths:
 		if not _file_observation.has(path): continue
-		# Named unrelated events are ignored. Relevant own writes may need one
-		# follow-up hit, which publishes no files and therefore cannot self-loop.
-		_file_notification(); return
+		if _source_paths.has(path):
+			_file_notification(); return
+		preview_changed = true
+	if preview_changed: _file_notification(false)
 
 func _check_files(force := false) -> void:
 	if _closed or not is_instance_valid(host) or not host.design: return
@@ -253,10 +263,15 @@ func _check_files(force := false) -> void:
 	# verifies their bytes and returns the observation after atomic publication.
 	var paths := _source_paths if verification_state == "pending" else _file_observation.keys()
 	var current := Artifact.observe_files(paths)
+	var files_changed := false
+	var source_changed := false
 	for path in current:
 		if current[path] != _file_observation.get(path):
-			_file_observation.merge(current, true)
-			_file_notification(); return
+			files_changed = true
+			source_changed = source_changed or _source_paths.has(path)
+	if files_changed:
+		_file_observation.merge(current, true)
+		_file_notification(source_changed)
 
 func editor_ready(check_files := false) -> bool:
 	if _closed or not is_instance_valid(host) or host.author_scene != self or not host.design or host.author_command_pending or host.actuator_projection_pending > 0: return false
@@ -462,13 +477,14 @@ func changed() -> void:
 		var plugin: Node = (EditorInterface.get_base_control().get_meta("mujoco_author_plugin") if EditorInterface.get_base_control().has_meta("mujoco_author_plugin") else null)
 		if plugin and plugin.has_method("author_status_changed"): plugin.author_status_changed(host)
 
-func queue_compile() -> void:
+func queue_compile(keep_runtime := false) -> void:
 	if _closed or not is_instance_valid(host) or not host.design: return
 	if _queue_active and not _queue_matches_source(): _retire_geometry(true)
 	compilation_context = host.compilation_signature()
 	compile_token = Xml.uuid()
 	verification_state = "pending"
 	_verification_active = false; _recheck_pending = false; _staged_compiled = {}
+	_keep_runtime_during_file_recheck = keep_runtime
 	_scheduled_source = host.design.author_snapshot()
 	_source_paths = host.design.dependencies.keys()
 	var paths: Array = _source_paths.duplicate()
@@ -478,7 +494,7 @@ func queue_compile() -> void:
 	_files_due_ms = Time.get_ticks_msec() + 500
 	due_ms = Time.get_ticks_msec() + 300
 	compiled_status = "等待后台验证"
-	request_pause()
+	if not keep_runtime: request_pause()
 	changed()
 
 func poll() -> void:
@@ -519,12 +535,15 @@ func compilation_finished(result: Dictionary) -> void:
 	if not result.get("success", false):
 		if not result.get("cancelled", false) and (_recheck_pending or _request_dependency_generation != _dependency_generation):
 			var staged := _staged_compiled
-			queue_compile(); _staged_compiled = staged
+			queue_compile(_keep_runtime_during_file_recheck); _staged_compiled = staged
 			return
 		_recheck_pending = false; _staged_compiled = {}
 		verification_state = "cancelled" if result.get("cancelled", false) else "error"
 		host.design.validation_error = result.get("error", "Compilation failed")
 		host.last_error = host.design.validation_error
+		if _keep_runtime_during_file_recheck and verification_state == "error" and not result.get("preview_only", false):
+			request_pause()
+		_keep_runtime_during_file_recheck = false
 		changed()
 		return
 	var stamp: Dictionary = result.get("editor_artifact_stamp", {})
@@ -536,7 +555,7 @@ func compilation_finished(result: Dictionary) -> void:
 		# produced candidate: verify its bytes in a follow-up with no new native
 		# compilation. It remains private/unapproved until that request succeeds.
 		var staged := result if result.get("artifact_kind") == "compiled" else _staged_compiled
-		queue_compile()
+		queue_compile(_keep_runtime_during_file_recheck)
 		_staged_compiled = staged
 		return
 	_file_observation = observation
@@ -551,7 +570,7 @@ func compilation_finished(result: Dictionary) -> void:
 		apply_compiled(accepted)
 	elif last_artifact_kind == "hit":
 		if Artifact.payload(host.design) != _request_payload:
-			queue_compile(); return
+			queue_compile(_keep_runtime_during_file_recheck); return
 		# Keep the loaded payload, then audit actual live geometry/material data
 		# through B's bounded preparer. Paths/descriptors alone do not certify a
 		# cached Mesh/Texture. Equivalent resources incur no presentation writes.
@@ -567,6 +586,7 @@ func compilation_finished(result: Dictionary) -> void:
 	if not host.design.matches_author_snapshot(_request_source) or not host.design.validation_error.is_empty(): return
 	verification_state = "ready"
 	_staged_compiled = {}; _recheck_pending = false
+	_keep_runtime_during_file_recheck = false
 	changed()
 	if Engine.is_editor_hint() and (not canonical_host() or host.is_inside_tree()):
 		var plugin: Node = (EditorInterface.get_base_control().get_meta("mujoco_author_plugin") if EditorInterface.get_base_control().has_meta("mujoco_author_plugin") else null)

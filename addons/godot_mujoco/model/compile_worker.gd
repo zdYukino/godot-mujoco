@@ -131,12 +131,18 @@ func compile_request() -> Dictionary:
 	var payload := Artifact.result_payload(result)
 	if not Artifact.payload_complete(payload): return {"success":false, "error":"Compiler produced an incomplete portable preview"}
 	var files := {}
+	var preview_error := ""
 	for file in Artifact.preview_paths(payload):
-		if not FileAccess.file_exists(file): return {"success":false, "error":"Generated preview disappeared: " + str(file)}
+		if not FileAccess.file_exists(file):
+			preview_error = "Generated preview disappeared: " + str(file)
+			break
 		files[file] = FileAccess.get_sha256(file)
-		if verified_preview_files.get(file) != files[file]: return {"success":false, "error":"Generated preview changed during publication: " + str(file)}
+		if verified_preview_files.get(file) != files[file]:
+			preview_error = "Generated preview changed during publication: " + str(file)
+			break
 	dependency_error = stable_dependencies(design, source_observation)
 	if not dependency_error.is_empty(): return {"success":false, "error":dependency_error}
+	if not preview_error.is_empty(): return {"success":false, "error":preview_error, "preview_only":true}
 	result.merge(qualification(design, context, Artifact.make_stamp(design.author_snapshot(), context, payload, files), "compiled", miss_reason))
 	return result
 
