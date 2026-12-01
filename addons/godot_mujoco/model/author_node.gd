@@ -148,10 +148,19 @@ func _get(property_name: StringName) -> Variant:
 	if not model or not model.get("design"): return null
 	# This private getter returns scalar/value fields, so it can read the frozen
 	# stage directly. Public item() still returns an independently mutable copy.
-	var snapshot: Dictionary = _read_snapshot if not _read_snapshot.is_empty() else model.author_scope_snapshot() if model.has_method("author_scope_snapshot") else model.design.entity_snapshot()
-	var entity: Dictionary = snapshot.by_id.get(entity_id, {})
-	if entity.is_empty(): return null
-	var attrs: Dictionary = entity.attrs
+	var snapshot := _read_snapshot
+	var entity: Dictionary
+	var attrs: Dictionary
+	if snapshot.is_empty() and key in ["damping", "friction"]:
+		var group_id: String = model.group_id if model.has_method("is_canonical_group") and model.is_canonical_group() else ""
+		var source_attrs: Variant = model.design.inspector_source_attributes(entity_id, group_id)
+		if source_attrs == null: return null
+		attrs = source_attrs
+	else:
+		if snapshot.is_empty(): snapshot = model.author_scope_snapshot() if model.has_method("author_scope_snapshot") else model.design.entity_snapshot()
+		entity = snapshot.by_id.get(entity_id, {})
+		if entity.is_empty(): return null
+		attrs = entity.attrs
 	if key.begins_with("actuators/"):
 		var parts := key.split("/")
 		if parts.size() != 3: return null

@@ -31,6 +31,7 @@ var _projection_epoch := -1
 var _projection_source: Dictionary = {}
 var _projection: Dictionary = {}
 var _scope_cache: Dictionary = {}
+var _entity_paths: Dictionary = {}
 
 static func from_xml(text: String) -> Dictionary:
 	var parsed := Xml.parse(text)
@@ -229,7 +230,9 @@ func entity_snapshot() -> Dictionary:
 	for kind in ["body","geom","joint"]:
 		classes[kind] = {}
 		default_classes(kind, Xml.section(tree,"default"), {}, classes[kind])
-	_collect(Xml.section(tree, "worldbody"), "", Transform3D.IDENTITY, [], result, classes, "main")
+	_entity_paths.clear()
+	var path: Array[int] = []
+	_collect(Xml.section(tree, "worldbody"), "", Transform3D.IDENTITY, [], result, classes, "main", path)
 	var by_id := {}
 	var geom_by_name := {}
 	var names := {}
@@ -296,7 +299,7 @@ func effective_attrs(element: Dictionary) -> Dictionary:
 	if kind == "geom" and values.has("mesh") and not values.has("type"): values.type = "mesh"
 	return values
 
-func _collect(element: Dictionary, parent_id: String, frame_pose: Transform3D, frames: Array, output: Array[Dictionary], classes: Dictionary, inherited_class: String) -> void:
+func _collect(element: Dictionary, parent_id: String, frame_pose: Transform3D, frames: Array, output: Array[Dictionary], classes: Dictionary, inherited_class: String, path: Array[int]) -> void:
 	if element.is_empty(): return
 	var kind := Xml.entity_kind(element)
 	var next_parent := parent_id
@@ -317,11 +320,38 @@ func _collect(element: Dictionary, parent_id: String, frame_pose: Transform3D, f
 			var frame_attrs: Dictionary = Xml.find(tree, frame_id).attrs
 			if frame_attrs.has("scale") or frame_attrs.has("scaling") or frame_attrs.has("massscale") or frame_attrs.has("childclass"): editable = false
 		output.append({"id":element.id, "kind":kind, "name":element.attrs.get("name", ""), "parent_id":parent_id, "attrs":attrs, "transform":frame_pose * source_pose(attrs), "frame_transform":frame_pose, "pose_editable":editable})
+		_entity_paths[element.id] = PackedInt32Array(path)
 		if kind == "body":
 			next_parent = element.id
 			next_pose = Transform3D.IDENTITY
 			next_frames = []
-	for child in element.get("children", []): _collect(child, next_parent, next_pose, next_frames, output, classes, element.get("attrs",{}).get("childclass",inherited_class))
+	var children: Array = element.get("children", [])
+	var child_class: String = element.get("attrs", {}).get("childclass", inherited_class)
+	for index in children.size():
+		path.append(index)
+		_collect(children[index], next_parent, next_pose, next_frames, output, classes, child_class, path)
+		path.pop_back()
+
+func inspector_source_attributes(identity: String, group_id: String) -> Variant:
+	# Reuse only the effective attributes. Other projection data can depend on
+	# source outside this path, including frame transforms and actuator targets.
+	if not group_id.is_empty() and not groups.get(group_id, {}).get("entity_ids", []).has(identity): return null
+	if not _entity_attributes_current(identity): entity_snapshot()
+	var entity: Dictionary = _projection.by_id.get(identity, {})
+	return entity.attrs.duplicate() if not entity.is_empty() else null
+
+func _entity_attributes_current(identity: String) -> bool:
+	if _projection_epoch != _source_epoch or not _entity_paths.has(identity): return false
+	var current := Xml.section(tree, "worldbody")
+	var captured := Xml.section(_projection_source, "worldbody")
+	for index in _entity_paths[identity]:
+		var children: Array = current.get("children", [])
+		if index >= children.size() or current.get("attrs", {}).get("childclass") != captured.get("attrs", {}).get("childclass"): return false
+		current = children[index]
+		captured = captured.children[index]
+	# Local attributes, ancestor childclasses, and defaults determine inheritance.
+	return current.get("id", "") == identity and current.tag == captured.tag \
+		and current.attrs == captured.attrs and Xml.section(tree, "default") == Xml.section(_projection_source, "default")
 
 func entity(identity: String) -> Dictionary:
 	return entity_snapshot().by_id.get(identity, {}).duplicate(true)
