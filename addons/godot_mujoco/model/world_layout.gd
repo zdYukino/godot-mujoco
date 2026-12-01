@@ -49,7 +49,7 @@ static func capture(world: Node3D) -> Dictionary:
 				models.append({"instance_id":node.design_instance_id, "name":str(node.name), "author":node.design.author_snapshot(), "compiled_snapshot":node.design.compiled_snapshot, "cache_path":node.design.cache_path, "cached_entities":node.design.cached_entities, "cached_geometry":node.design.cached_geometry, "cached_actuator_markers":node.design.cached_actuator_markers, "collision_geometry":node.design.collision_geometry, "collision_stats":node.design.collision_stats, "validated_context":node.design.validated_context, "pose":node.global_transform})
 		elif node is Terrain and node.design:
 			physical.append({"path":str(world.get_path_to(node)), "kind":"terrain", "pose":node.global_transform, "design":node.design.snapshot(Transform3D.IDENTITY, node.collision_layer, node.collision_mask)})
-		elif node.has_meta("map_specs") and node.get("native_collisions") is Array:
+		elif (node.has_method("stage_author_collisions") or node.has_meta("map_specs")) and node.get("native_collisions") is Array:
 			physical.append({"path":str(world.get_path_to(node)), "kind":"map", "pose":node.global_transform, "collisions":node.native_collisions.duplicate(true)})
 		elif node is PhysicsBody3D or node is Area3D:
 			var properties := {"collision_layer":node.collision_layer, "collision_mask":node.collision_mask}

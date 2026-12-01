@@ -355,8 +355,11 @@ def main():
     try:
         canonical_identity(state())
         if g1_mode:
-            current_group = group("g1_group", world="G1World")
-            check(len(current_group["entities"]) > 100, "graphical fixture contains the actual body-heavy G1 source")
+            identity = json.loads((args.out.parent / "g1-source-identity.json").read_text())["group_id"]
+            current_group = group(identity, world="G1World")
+            group_path = ["G1World", current_group["name"]]
+            check(len(current_group["entities"]) > 100 and len(current_group["actuators"]) == 29,
+                  "graphical fixture contains the actual G1 hierarchy and all 29 scoped drives")
             expected = json.loads((args.out.parent / "g1_gui/expected.json").read_text()) if args.stage == "g1_gui_reopen" else {}
             body = next(item for item in current_group["entities"] if item["kind"] == "body" and item["name"] == expected.get("body_name", "pelvis"))
             if args.stage == "g1_gui_reopen":
@@ -370,44 +373,45 @@ def main():
                 shot("00-g1-open")
                 history_before = state()["history"]
                 started = time.monotonic()
-                rename(["G1World", "G1Group", body["node"]], body["id"], "g1_pelvis_edit")
+                rename(group_path + [body["node"]], body["id"], "g1_pelvis_edit")
                 selection_edit_seconds = time.monotonic() - started
                 shot("01-g1-edited")
                 check(one_new_action(history_before), "actual G1 body Inspector gesture records one document Undo action")
-                row(["G1World", "G1Group", "g1_pelvis_edit"])
+                row(group_path + ["g1_pelvis_edit"])
                 key("z", ctrl=True)
                 wait(lambda value: ready(value) and world("G1World", value)["snapshot"] == original,
                      "one actual Ctrl+Z restores the entire G1 author snapshot")
-                check(next(item for item in group("g1_group", world="G1World")["entities"] if item["id"] == visual["id"])["visual"] == visual_before,
+                check(next(item for item in group(identity, world="G1World")["entities"] if item["id"] == visual["id"])["visual"] == visual_before,
                       "ordinary G1 body rename/Undo preserves compatible visual Mesh and material identities")
-                before, history_before = draft_name(["G1World", "G1Group", "pelvis"], body["id"], "g1_focus_exit")
+                before, history_before = draft_name(group_path + ["pelvis"], body["id"], "g1_focus_exit")
                 completed = key("Tab")
                 wait(lambda value: ready(value) and any(item["id"] == body["id"] and item["name"] == "g1_focus_exit"
-                     for item in group("g1_group", world="G1World", value=value)["entities"]), "actual G1 Tab focus exit commits the completed name")
+                     for item in group(identity, world="G1World", value=value)["entities"]), "actual G1 Tab focus exit commits the completed name")
                 observe_completion("G1 Tab focus exit", completed)
                 check(one_new_action(history_before), "G1 focus exit owns one native source action")
-                row(["G1World", "G1Group", "g1_focus_exit"])
+                row(group_path + ["g1_focus_exit"])
                 key("z", ctrl=True)
                 wait(lambda value: ready(value) and world("G1World", value)["snapshot"] == original,
                      "one actual native Undo restores the complete G1 focus-exit transaction")
-                before, history_before = draft_name(["G1World", "G1Group", "pelvis"], body["id"], "g1_discarded_draft")
+                before, history_before = draft_name(group_path + ["pelvis"], body["id"], "g1_discarded_draft")
                 key("Escape")
                 wait(lambda value: any(item.get("text") == "pelvis" for item in value.get("fields", {}).get("mjcf/name", [])
                                        if item.get("class") == "LineEdit"), "actual G1 Escape restores the authored name")
                 check(world("G1World")["snapshot"] == original and state()["history"] == history_before,
                       "G1 Escape discards the draft without source or native history changes")
-                _, history_before = draft_name(["G1World", "G1Group", "pelvis"], body["id"], "g1_saved_pelvis")
+                _, history_before = draft_name(group_path + ["pelvis"], body["id"], "g1_saved_pelvis")
                 completed = key("s", ctrl=True)
                 wait(lambda value: ready(value) and any(item["id"] == body["id"] and item["name"] == "g1_saved_pelvis"
-                     for item in group("g1_group", world="G1World", value=value)["entities"]), "actual G1 focused Ctrl+S flushes its valid source-name draft")
+                     for item in group(identity, world="G1World", value=value)["entities"]), "actual G1 focused Ctrl+S flushes its valid source-name draft")
                 observe_completion("G1 focused Ctrl+S flush", completed)
                 check(one_new_action(history_before), "G1 focused Ctrl+S flush owns one native source action")
                 wait(lambda value: "g1_saved_pelvis" in (args.out.parent / "project/CanonicalG1.tscn").read_text(),
                      "normal G1 Ctrl+S saves the newly flushed name")
                 scene = (args.out.parent / "project/CanonicalG1.tscn").read_text()
-                check(scene.count("canonical_authoring = true") == 1 and scene.count("\ndocument_id = ") == 1 and scene.count("\ngroup_id = ") == 1 and "\ndesign = " not in scene,
+                check(scene.count("canonical_authoring = true") == 1 and scene.count("\ndocument_id = ") == 1
+                      and scene.count("\ngroup_id = ") == len(original["groups"]) and "\ndesign = " not in scene,
                       "ordinary G1 Ctrl+S persists exactly one World authority")
-                check(next(item for item in group("g1_group", world="G1World")["entities"] if item["id"] == visual["id"])["visual"] == visual_before,
+                check(next(item for item in group(identity, world="G1World")["entities"] if item["id"] == visual["id"])["visual"] == visual_before,
                       "G1 completed edits/Undo/save preserve compatible visual Mesh and material identities")
                 (args.out / "expected.json").write_text(json.dumps({"snapshot":world("G1World")["snapshot"],"body_id":body["id"],"body_name":"g1_saved_pelvis"},indent=2)+"\n")
                 (args.out / "usability.json").write_text(json.dumps({"selection_and_edit_seconds":selection_edit_seconds,

@@ -12,6 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "node_authoring"))
 from desktop import Desktop, X, XEvent, MouseEvent, WindowAttributes
 
 
+def axis_inside(rect, bounds, axis):
+    start, length = rect[axis], rect[axis + 2]
+    return bounds[axis] <= start < start + length <= bounds[axis] + bounds[axis + 2]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pid", required=True, type=int)
@@ -115,8 +120,7 @@ def main():
         for _ in range(8):
             item = getter()
             inspector = state()["inspector_rect"]
-            bottom = inspector[1] + inspector[3]
-            if item.get("visible", True) and inspector[1] <= item["rect"][1] and item["rect"][1] + item["rect"][3] <= bottom:
+            if item.get("visible", True) and axis_inside(item["rect"], inspector, 1):
                 return item
             request(scroll_control=item["name"])
             time.sleep(.3)
@@ -139,10 +143,16 @@ def main():
     def select(identity):
         # The list remains the exact selector when display labels overlap.
         for _ in range(30):
-            item = next(i for i in form()["items"] if i["id"] == identity)
-            if 145 <= item["rect"][1] and item["rect"][1] + item["rect"][3] <= 705:
+            observation = state()
+            current = form(observation)
+            item = next(i for i in current["items"] if i["id"] == identity)
+            roster = current["controls"]["actuator_list"]
+            if (roster["visible"] and axis_inside(item["rect"], roster["rect"], 1)
+                    and axis_inside(item["rect"], observation["inspector_rect"], 1)):
                 click(item["rect"]); break
-            request(scroll_control=form()["controls"]["actuator_list"]["name"])
+            request(scroll_control=roster["name"])
+        else:
+            raise AssertionError("rendered actuator row cannot be scrolled into the Inspector: " + identity)
         wait(lambda s: s.get("collections") and s["collections"][0]["selected_id"] == identity, "list selects the stable source identity")
 
     def option(item, index):
@@ -205,8 +215,13 @@ def main():
         row(state()["collections"][0]["name"])
         inspector_tab = next(c for c in state()["controls"] if c.get("text") == "Inspector")
         click(inspector_tab["rect"])
-        wait(lambda s: len(s.get("forms", [])) == 1, "native Inspector renders the aggregate form")
-        check(form()["rect"][2] <= 512 and form()["rect"][0] + form()["rect"][2] <= 1026, "selected detail fits the narrow rendered Inspector")
+        observation = wait(lambda s: len(s.get("forms", [])) == 1, "native Inspector renders the aggregate form")
+        inspector = observation["inspector_rect"]
+        editor = next(w for w in observation["windows"] if w["id"] == 0)
+        check(form(observation)["selected_detail_visible"] and 0 < inspector[2] <= 512
+              and axis_inside(form(observation)["rect"], inspector, 0)
+              and axis_inside(inspector, editor["position"] + editor["size"], 0),
+              "selected detail fits the narrow rendered Inspector")
         shot("01-collection")
         if args.stage == "gui_reopen":
             expected = json.loads((args.out.parent / "gui/expected.json").read_text())

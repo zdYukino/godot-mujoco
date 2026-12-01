@@ -119,11 +119,12 @@ def main():
         target = next(item["index"] for item in popup["items"] if item["text"] in ("Front View","前视图","正视图"))
         # PopupMenu handles ui_down from its initial -1 focus; Home is not a
         # menu-navigation action in this pinned editor.
-        key("Down",target=popup["native"])
         for _ in range(len(popup["items"])):
-            wait(lambda s: menu(s) is not None and menu(s)["focused"] >= 0,"native view menu has an actual keyboard-focused item")
-            if menu(state())["focused"] == target: break
+            previous = menu(state())["focused"]
+            if previous == target: break
             key("Down",target=popup["native"])
+            wait(lambda s: menu(s) is not None and menu(s)["focused"] >= 0 and menu(s)["focused"] != previous,
+                 "each Down key advances the actual native view menu focus")
         check(menu(state())["focused"] == target,"native menu keyboard navigation reaches Front View")
         key("Return",target=popup["native"])
         wait(lambda s: not s.get("popups") and abs(s["viewport"]["camera"]["basis"][2][2]-1) < 1e-5,
@@ -158,9 +159,12 @@ def main():
         view = collection(name, value)
         path = view["path"].split("/"); path = path[path.index("GuiAuthor"):]
         row(path)
-        inspector_tab = next((c for c in state()["controls"] if c.get("text") in ("Inspector","检查器")),None)
-        if inspector_tab: click(inspector_tab["rect"])
         wait(lambda s: len(s.get("forms",[])) == 1 and collection(name,s)["snapshot"].get("visible"), "selected-only native marker overlay: " + name)
+        if not form()["controls"]["actuator_list"]["visible"]:
+            inspector_tab = next(c for c in state()["controls"] if c.get("text") in ("Inspector","检查器"))
+            click(inspector_tab["rect"])
+        wait(lambda s: len(s.get("forms",[])) == 1 and form(s)["controls"]["actuator_list"]["visible"],
+             "the selected model's actuator list is visible in the Inspector: " + name)
         return collection(name)
     def fingerprint(s=None):
         value = s or state()

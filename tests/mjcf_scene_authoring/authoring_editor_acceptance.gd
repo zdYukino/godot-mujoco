@@ -227,7 +227,7 @@ func run(editor: EditorPlugin) -> void:
 	var other: Node = root.get_node("WorldB")
 	await settle(world)
 	await settle(other)
-	check(not world.canonical_runtime_error().is_empty(), "B author readiness is separate from the explicit E/F canonical runtime guard")
+	check(world.canonical_runtime_error().is_empty(), "prepared World has the current canonical runtime available")
 	source_pose_checks(world)
 	await history(world, root)
 	await candidate_race(world, root)

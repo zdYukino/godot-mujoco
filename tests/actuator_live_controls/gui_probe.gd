@@ -87,7 +87,9 @@ func tick() -> void:
 	var data := {"completed_request":completed_request,"rows":[],"controls":[],"fields":{},"forms":[],"collections":[],"models":[],"selected":[],"windows":[],"history":{},"playing":EditorInterface.is_playing_scene(),"debugger_worlds":plugin.author_debugger.worlds.duplicate(true),"runtime_targets":plugin.author_debugger.runtime_targets(),"actuator_requests":plugin.author_debugger.actuator_requests.duplicate(true),"editor_physics_setting":ProjectSettings.get_setting("physics/3d/physics_engine", "default"),"editor_checked_native_api":PhysicsServer3D.has_method("scene_actuator_access")}
 	controls(EditorInterface.get_base_control(), data.controls, data.rows, data.fields)
 	for window in visible_windows(plugin.get_tree().root):
-		data.windows.append({"id":window.get_window_id(),"native":DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, window.get_window_id()),"position":[window.position.x,window.position.y],"size":[window.size.x,window.size.y]})
+		var focused: Control = window.gui_get_focus_owner()
+		var hovered: Control = window.gui_get_hovered_control()
+		data.windows.append({"id":window.get_window_id(),"native":DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, window.get_window_id()),"position":[window.position.x,window.position.y],"size":[window.size.x,window.size.y],"focus_owner":str(focused.get_path()) if is_instance_valid(focused) else "","hovered":str(hovered.get_path()) if is_instance_valid(hovered) else ""})
 	for node in EditorInterface.get_selection().get_selected_nodes(): data.selected.append(str(node.get_path()))
 	for form in EditorInterface.get_inspector().find_children("ActuatorsEditor", "", true, false):
 		var observed: Dictionary = detail_observer.form_state(form)

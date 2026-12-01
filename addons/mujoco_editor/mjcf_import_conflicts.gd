@@ -5,12 +5,15 @@ signal choices_submitted(choices: Dictionary, amendments: Dictionary)
 signal cancelled
 const Merge = preload("res://addons/godot_mujoco/model/author_merge.gd")
 const Xml = preload("res://addons/godot_mujoco/model/author_xml.gd")
+const POPUP_FRACTION := 0.8
 var choice_controls: Dictionary = {}
 var clear_controls: Dictionary = {}
 var operation: Dictionary = {}
 var busy := false
 var _closed := true
 var _native_error := ""
+var _scroll := ScrollContainer.new()
+var _feedback_scroll := ScrollContainer.new()
 var _rows := GridContainer.new()
 var _corrections := VBoxContainer.new()
 var _feedback := Label.new()
@@ -18,7 +21,6 @@ var _feedback := Label.new()
 func _init() -> void:
 	name = "MjcfImportConflicts"
 	title = "合并 MJCF 场景配置"
-	min_size = Vector2i(850, 480)
 	dialog_hide_on_ok = false
 	get_ok_button().name = "ApplyImportChoices"
 	get_ok_button().text = "验证并合并"
@@ -26,17 +28,16 @@ func _init() -> void:
 	get_cancel_button().text = "取消导入"
 	var box := VBoxContainer.new()
 	add_child(box)
-	var note := Label.new()
-	note.text = "每个不同的属性分别选择覆盖或丢弃；丢弃只保留当前属性。其他实体仍会叠加导入。"
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(note)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size = Vector2(820, 300)
-	box.add_child(scroll)
+	# Wrapping labels must live inside scroll bounds before the dialog computes its initial minimum.
+	_scroll.name = "ImportConflictScroll"
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.follow_focus = true
+	_scroll.custom_minimum_size.y = 120
+	box.add_child(_scroll)
 	var contents := VBoxContainer.new()
 	contents.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(contents)
+	_scroll.add_child(contents)
+	contents.add_child(_label("每个不同的属性分别选择覆盖或丢弃；丢弃只保留当前属性。其他实体仍会叠加导入。"))
 	_rows.columns = 4
 	_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	contents.add_child(_rows)
@@ -44,7 +45,10 @@ func _init() -> void:
 	_feedback.name = "ImportConflictFeedback"
 	_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_feedback.add_theme_color_override("font_color", Color(1, .55, .35))
-	box.add_child(_feedback)
+	_feedback_scroll.name = "ImportConflictFeedbackScroll"
+	_feedback_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_feedback_scroll.add_child(_feedback)
+	box.add_child(_feedback_scroll)
 	confirmed.connect(_submit)
 	canceled.connect(_cancel)
 	close_requested.connect(_cancel)
@@ -87,7 +91,19 @@ func present(value: Dictionary) -> void:
 			clear_controls[path] = clear
 			_corrections.add_child(clear)
 	_refresh()
-	if is_inside_tree(): popup_centered_ratio(.8)
+	_scroll.scroll_horizontal = 0
+	_scroll.scroll_vertical = 0
+	if is_inside_tree():
+		_popup_comparison()
+
+func _popup_comparison() -> void:
+	if not is_embedded():
+		var work_area := DisplayServer.screen_get_usable_rect(get_parent().get_window().current_screen)
+		if work_area.has_area():
+			var popup_size := Vector2i(Vector2(work_area.size) * POPUP_FRACTION)
+			popup(Rect2i(work_area.position + (work_area.size - popup_size) / 2, popup_size))
+			return
+	popup_centered_ratio(POPUP_FRACTION)
 
 func choices_snapshot() -> Dictionary:
 	var result := {}
@@ -131,6 +147,9 @@ func _refresh() -> void:
 	if not _native_error.is_empty(): message = _native_error
 	if busy: message = "正在验证完整合并结果；可取消本次导入。"
 	_feedback.text = message
+	_feedback_scroll.visible = not message.is_empty()
+	_feedback_scroll.custom_minimum_size.y = 2 * _feedback.get_line_height()
+	_feedback_scroll.scroll_vertical = 0
 	get_ok_button().disabled = busy or not resolved.get("ready", false)
 	var sky := _sky_attributes(operation.get("after", {}).get("tree", {}))
 	for conflict in operation.get("conflicts", []):

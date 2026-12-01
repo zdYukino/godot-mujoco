@@ -167,16 +167,27 @@ def compare_case(capture, native, raw, intent, *, g1=False):
             vector(checks, joint['range'], item['ctrl_range'],
                    label + ' native joint/control range correspondence ' + item['target_joint'], VALUE_ABS, VALUE_REL)
     by_id = {e['id']: e for e in walk(capture['author']['tree']) if 'id' in e}
+    identity_transform = {'origin': [0, 0, 0], 'basis': [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}
     for identity, pose in capture['author']['initial_pose'].items():
         entity = by_id[identity]
         if entity['tag'] not in ('joint', 'freejoint'):
             continue
         joint = by_joint[entity['attrs']['name']]
-        actual = capture['initial']['qpos'][joint['qpos_address']:joint['qpos_address']+len(pose)]
-        # Canonical original G1 World placement is identity; the scalar fixture
-        # has no free joint and the World pose changes only world geometry.
-        if joint['type'] in (2, 3) or capture['world_transform']['origin'] == [0, 0, 0]:
-            vector(checks, actual, pose, label + ' complete named initial posture ' + entity['attrs']['name'], VALUE_ABS, VALUE_REL)
+        # The original G1 has identity World placement. Other fixtures have only scalar joints.
+        if joint['type'] == 0 and capture['world_transform'] != identity_transform:
+            continue
+        start = joint['qpos_address']
+        actual = capture['initial']['qpos'][start:start + len(pose)]
+        expected = pose
+        if joint['type'] in (0, 1):
+            # MuJoCo normalizes the saved free or ball quaternion at initialization.
+            rotation_start = 3 if joint['type'] == 0 else 0
+            rotation = pose[rotation_start:]
+            norm = math.hypot(*rotation)
+            if norm > 0:
+                expected = [*pose[:rotation_start], *(value / norm for value in rotation)]
+            actual = quaternion_equivalent(actual, expected, [dict(joint, qpos_address=0)])
+        vector(checks, actual, expected, label + ' complete named initial posture ' + entity['attrs']['name'], VALUE_ABS, VALUE_REL)
     packet = capture['packet']
     checks.check(packet['retirement'] == 'test_owned_cpu_frame_not_presented', label + ' explicit test frame retirement, no presentation claim')
     checks.check(packet['revision'] == capture['post']['world_revision'] and packet['time'] == capture['post']['time'] and packet['paused'], label + ' real frame equals terminal committed boundary')

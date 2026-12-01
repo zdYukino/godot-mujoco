@@ -12,7 +12,9 @@ func _enter_tree() -> void:
 	if not PhysicsServer3D.has_method("scene_configure_world"):
 		last_error = "地图需要 MuJoCo 物理后端"; push_error(last_error); return
 	var world := get_world_3d()
-	if world.has_meta("mj_runtime_owner") and is_instance_valid(world.get_meta("mj_runtime_owner").get_ref()):
+	var runtime_host: Object = world.get_meta("mj_runtime_owner", weakref(null)).get_ref()
+	if is_instance_valid(runtime_host):
+		if runtime_host is MjRuntimeWorld and runtime_host.canonical_authoring and runtime_host.is_ancestor_of(self): return
 		load_collisions(); return
 	var space := world.space
 	var info: Dictionary = PhysicsServer3D.call("scene_info",space)
@@ -38,24 +40,23 @@ func _exit_tree() -> void:
 		if world and world.has_meta("mj_runtime_owner") and world.get_meta("mj_runtime_owner").get_ref() == self: world.remove_meta("mj_runtime_owner")
 	owns_world = false
 
+func stage_author_collisions(entries: Array) -> void:
+	if not PhysicsServer3D.has_method("scene_stage_map_collisions"):
+		last_error = "地图需要支持原生地形注册的 MuJoCo 物理扩展"
+		return
+	var result: Dictionary = PhysicsServer3D.call("scene_stage_map_collisions", get_world_3d().space, get_instance_id(), global_transform, entries)
+	last_error = result.error
+	if result.success: native_rids.assign(result.rids)
+
 func load_collisions() -> void:
 	var ancestor := get_parent()
 	while ancestor:
-		if ancestor is MjRuntimeWorld and ancestor.world_design and ancestor.author_started and not get_meta("mujoco_editor_staging",false):
+		if ancestor is MjRuntimeWorld and ancestor.world_design and (ancestor.canonical_authoring or ancestor.author_started) and not get_meta("mujoco_editor_staging",false):
 			last_error = "Design changes must be requested from the connected editor"; return
 		ancestor = ancestor.get_parent()
 	var space := get_world_3d().space
 	if PhysicsServer3D.call("scene_info",space).get("authoring",false):
-		var updated: Array[RID] = []
-		for index in native_collisions.size():
-			var entry: Dictionary = native_collisions[index]
-			var previous: RID = native_rids[index] if index < native_rids.size() else RID()
-			var definition := {"xml":entry.snapshot.xml, "mesh_options":entry.snapshot.get("mesh_options",{}), "initial":{}, "entities":[], "pose":global_transform*entry.pose, "label":str(get_instance_id())+"_map_"+str(index), "owner":get_instance_id()}
-			var id: RID = PhysicsServer3D.call("scene_stage_author_model",space,previous,definition)
-			if not id.is_valid(): last_error=PhysicsServer3D.call("scene_info",space).last_error; return
-			updated.append(id)
-		for index in range(native_collisions.size(),native_rids.size()): PhysicsServer3D.call("scene_stage_author_remove",space,native_rids[index])
-		native_rids=updated
+		stage_author_collisions(native_collisions)
 		return
 	var paused: bool = PhysicsServer3D.call("scene_info",space).get("paused",false)
 	if not PhysicsServer3D.call("scene_pause",space,true): last_error = "无法暂停以装载地图"; return

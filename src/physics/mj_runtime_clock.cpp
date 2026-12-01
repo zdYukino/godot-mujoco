@@ -69,7 +69,17 @@ void MjPhysicsServer3D::process_world_commands(){
    candidate->time=command=="reset"?double(s->checkpoint["time"]):0.;
    if(command=="reset_initial"){
     for(auto&entry:s->imported){auto&o=*entry.second;if(o.canonical&&!o.document_owner)continue;Dictionary initial=o.committed_definition.get("initial",Dictionary());
-     for(auto key:initial.keys()){String short_name=key;int j=mj_name2id(s->model,mjOBJ_JOINT,(o.prefix+short_name.utf8().get_data()).c_str());if(j<0)continue;Array values=initial[key];int count=s->model->jnt_type[j]==mjJNT_FREE?7:s->model->jnt_type[j]==mjJNT_BALL?4:1;if(values.size()!=count)continue;auto*p=candidate->qpos+s->model->jnt_qposadr[j];for(int k=0;k<count;k++)p[k]=double(values[k]);if(s->model->jnt_type[j]==mjJNT_FREE){Basis rotation=godot_to_mj(o.pose.basis);Vector3 position=rotation.xform(Vector3(p[0],p[1],p[2]))+godot_to_mj(o.pose.origin);Quaternion q=rotation.get_rotation_quaternion()*Quaternion(p[4],p[5],p[6],p[3]);for(int k=0;k<3;k++)p[k]=position[k];p[3]=q.w;p[4]=q.x;p[5]=q.y;p[6]=q.z;}}
+     for(auto key:initial.keys()){
+      String short_name=key;
+      int j=mj_name2id(s->model,mjOBJ_JOINT,(o.prefix+short_name.utf8().get_data()).c_str());
+      if(j<0)continue;
+      int type=s->model->jnt_type[j],count=type==mjJNT_FREE?7:type==mjJNT_BALL?4:1;
+      Array values=initial[key];
+      if(values.size()!=count)continue;
+      auto *p=candidate->qpos+s->model->jnt_qposadr[j];
+      for(int k=0;k<count;++k)p[k]=double(values[k]);
+      if(type==mjJNT_FREE)place_mj_free_qpos(p,o.pose);
+     }
      Dictionary controls=o.committed_definition.get("initial_controls",Dictionary());for(auto key:controls.keys()){String name=key;int a=mj_name2id(s->model,mjOBJ_ACTUATOR,(o.prefix+name.utf8().get_data()).c_str());if(a>=0&&s->model->actuator_ctrlnum[a]==1){int c=s->model->actuator_ctrladr[a];if(c>=0&&c<s->model->nu)candidate->ctrl[c]=double(controls[key]);}}
     }
     mju_zero(candidate->qvel,s->model->nv);

@@ -33,11 +33,12 @@ func run(editor: EditorPlugin) -> void:
 	var world: Node = root.get_node("G1World")
 	var ready: bool = await wait_for(func(): return plugin.author_model_ready(world,true), "actual G1 reaches complete source/preview readiness")
 	if not ready: plugin.get_tree().quit(1); return
-	var group: Node = world.author_group_view("g1_group")
+	var identity: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://evidence/g1-source-identity.json"))
+	var group: Node = world.author_group_view(identity.group_id)
 	var stage: Dictionary = group.author_scope_snapshot()
 	var pelvis: Dictionary = F.first(stage,"body","pelvis")
 	var body: Node = world.author_scene.nodes[pelvis.id]
-	check(stage.entities.size() > 100 and group.design == world.world_design and group.author_scene == world.author_scene,
+	check(stage.entities.size() > 100 and stage.actuators.size() == 29 and group.design == world.world_design and group.author_scene == world.author_scene,
 		"actual G1 editor has one source/manager and a complete scoped hierarchy")
 	EditorInterface.get_selection().clear()
 	EditorInterface.get_selection().add_node(body)
@@ -67,7 +68,7 @@ func run(editor: EditorPlugin) -> void:
 	check(inert and world.world_design.matches_author_snapshot(snapshot), "settled G1 intent scans remain inert and preserve exact author data")
 	check(world.author_scene.compiler.serial == serial and plugin.author_model_ready(world),
 		"settled G1 query/scan observation schedules no continuing document jobs")
-	check(not world.canonical_runtime_error().is_empty(), "G1 B-local preview does not enable unfinished canonical runtime or migration")
+	check(world.canonical_runtime_error().is_empty(), "prepared G1 World has the current canonical runtime available")
 	var metrics := {"entities":stage.entities.size(),"document_managers":1,"compiler_requests":serial,
 		"query_and_inspector":distribution(reads),"native_intent_scan":distribution(scans),
 		"measurement":"headless editor source/query/scan observation; no graphical FPS or speedup claim"}

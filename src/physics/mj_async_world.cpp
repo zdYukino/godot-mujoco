@@ -106,6 +106,32 @@ void canonical_migration(const MjSpace&s,Dictionary&aliases,Dictionary&reset){
  for(auto id:s.author_reset_bodies)jr[s.augmentation_prefix+String("native_joint_")+String::num_uint64(id)]=true;
  aliases["joints"]=ja;aliases["actuators"]=aa;reset["joints"]=jr;reset["actuators"]=ar;
 }
+
+struct MapCollisionProposal { String xml; Dictionary mesh_options; Transform3D pose; };
+
+String parse_map_collisions(const Variant &raw_pose, const Variant &raw_collisions,
+                            std::vector<MapCollisionProposal> *prepared=nullptr) {
+ const String error="Invalid map collision definition or placement";
+ if(raw_pose.get_type()!=Variant::TRANSFORM3D||raw_collisions.get_type()!=Variant::ARRAY)return error;
+ Transform3D pose=raw_pose;
+ Array collisions=raw_collisions;
+ for(int i=0;i<collisions.size();++i){
+  Variant raw=collisions[i];
+  if(raw.get_type()!=Variant::DICTIONARY)return error;
+  Dictionary entry=raw;
+  if(entry.get("snapshot",Variant()).get_type()!=Variant::DICTIONARY||
+     entry.get("pose",Variant()).get_type()!=Variant::TRANSFORM3D)return error;
+  Dictionary snapshot=entry["snapshot"];
+  Variant xml=snapshot.get("xml",Variant()),mesh=snapshot.get("mesh_options",Dictionary());
+  if(xml.get_type()!=Variant::STRING||String(xml).is_empty()||mesh.get_type()!=Variant::DICTIONARY)return error;
+  Transform3D placement=pose*Transform3D(entry["pose"]);
+  if(!placement.is_finite()||!placement.basis.is_orthogonal()||
+     !placement.basis.get_scale().is_equal_approx(Vector3(1,1,1))||
+     placement.basis.determinant()<=0)return error;
+  if(prepared)prepared->push_back({String(xml),Dictionary(mesh).duplicate(true),placement});
+ }
+ return {};
+}
 }
 bool MjPhysicsServer3D::scene_enable_authoring(const RID&r,const String&xml){
  auto*s=space(r);if(!s||flushing)return false;char error[2048]={};auto*spec=mj_parseXMLString(xml.utf8().get_data(),nullptr,error,sizeof(error));
@@ -141,7 +167,7 @@ RID MjPhysicsServer3D::scene_stage_author_model(const RID&r,const RID&id,const D
  if(!certificate_error.is_empty()){s->last_error=certificate_error;return {};}
  Transform3D pose=frozen.get("pose",Transform3D());if(!pose.is_finite()||!pose.basis.is_orthogonal()||!pose.basis.get_scale().is_equal_approx(Vector3(1,1,1))||pose.basis.determinant()<0){s->last_error="Model placement must be a finite rigid transform";return {};}
  RID result=id;MjImported*object=nullptr;
- if(id.is_valid()){auto found=s->imported.find(id.get_id());if(found==s->imported.end()){s->last_error="Unknown author model handle";return {};}object=found->second.get();}
+ if(id.is_valid()){auto found=s->imported.find(id.get_id());if(found==s->imported.end()||found->second->map_slot>=0){s->last_error="Unknown author model handle";return {};}object=found->second.get();}
  else{result=handles.make_rid(0);auto value=std::make_unique<MjImported>();value->rid=result;value->whole_model=true;value->prefix="import_"+std::to_string(result.get_id())+"_";object=value.get();s->imported[result.get_id()]=std::move(value);}
  Dictionary lean;Array entities=frozen.get("entities",Array()),layout;
  for(int i=0;i<entities.size();++i){Dictionary source=entities[i],item;for(const char*key:{"id","kind","name","parent_id","attrs"})if(source.has(key))item[key]=source[key];layout.push_back(item);}
@@ -149,6 +175,64 @@ RID MjPhysicsServer3D::scene_stage_author_model(const RID&r,const RID&id,const D
  lean["actuator_source"]=actuator_source.duplicate(true);
  object->runtime_drives.clear();object->author_xml=xml;object->author_definition=lean;object->pose=pose;object->label=frozen.get("label",String("Model"));object->query_object_id=uint64_t(int64_t(frozen.get("owner",0)));
  dirty(r);return result;
+}
+
+String MjPhysicsServer3D::scene_validate_map_collisions(const Variant &pose, const Variant &collisions) const {
+ return parse_map_collisions(pose,collisions);
+}
+
+Dictionary MjPhysicsServer3D::scene_stage_map_collisions(const RID &r, int64_t owner, const Transform3D &pose, const Array &collisions) {
+ Dictionary result;
+ result["success"]=false;
+ result["error"]="Map collisions require an authoring World and a live owner outside physics callbacks";
+ auto *s=space(r);
+ if(!s||!s->authoring||flushing||owner<=0||!ObjectDB::get_instance(uint64_t(owner)))return result;
+
+ std::vector<MapCollisionProposal> prepared;
+ const String error=parse_map_collisions(pose,collisions,&prepared);
+ if(!error.is_empty()){result["error"]=error;return result;}
+
+ std::vector<MjImported*> previous(prepared.size(),nullptr);
+ bool changed=false;
+ for(auto &entry:s->imported){
+  auto &object=*entry.second;
+  if(object.map_slot<0||object.query_object_id!=uint64_t(owner))continue;
+  if(size_t(object.map_slot)<previous.size())previous[object.map_slot]=&object;
+  else if(!bool(object.author_definition.get("removed",false))){
+   object.author_definition["removed"]=true;
+   changed=true;
+  }
+ }
+ TypedArray<RID> rids;
+ for(size_t index=0;index<prepared.size();++index){
+  auto *object=previous[index];
+  if(!object){
+   auto next=std::make_unique<MjImported>();
+   next->rid=handles.make_rid(0);
+   next->whole_model=true;
+   next->map_slot=int(index);
+   next->query_object_id=uint64_t(owner);
+   next->label=String::num_int64(owner)+"_map_"+String::num_int64(int64_t(index));
+   next->prefix="import_"+std::to_string(next->rid.get_id())+"_";
+   object=next.get();
+   s->imported[object->rid.get_id()]=std::move(next);
+  }
+  rids.append(object->rid);
+  const auto &collision=prepared[index];
+  if(object->author_xml==collision.xml&&object->pose==collision.pose&&
+     Dictionary(object->author_definition.get("mesh_options",Dictionary()))==collision.mesh_options&&
+     !bool(object->author_definition.get("removed",false)))continue;
+  object->author_xml=collision.xml;
+  object->pose=collision.pose;
+  object->author_definition["mesh_options"]=collision.mesh_options;
+  object->author_definition.erase("removed");
+  changed=true;
+ }
+ if(changed)dirty(r);
+ result["success"]=true;
+ result["error"]="";
+ result["rids"]=rids;
+ return result;
 }
 Dictionary MjPhysicsServer3D::scene_stage_author_document(const RID&r,const Dictionary&definition){
  Dictionary result;result["success"]=false;result["error"]="Invalid canonical World definition";
@@ -158,7 +242,7 @@ Dictionary MjPhysicsServer3D::scene_stage_author_document(const RID&r,const Dict
  Array all=frozen["entities"];for(int i=0;i<all.size();++i){if(all[i].get_type()!=Variant::DICTIONARY)return result;Dictionary item=all[i];for(const char*key:{"id","kind","name"})if(item.get(key,Variant()).get_type()!=Variant::STRING)return result;if(String(item["id"]).is_empty()||item.get("attrs",Variant()).get_type()!=Variant::DICTIONARY)return result;}
  if(frozen.get("owner",Variant()).get_type()!=Variant::INT||!ObjectDB::get_instance(uint64_t(int64_t(frozen["owner"])))){result["error"]="Canonical World owner is unavailable";return result;}
  Transform3D pose=frozen.get("world_transform",Transform3D());if(!pose.is_finite()||!pose.basis.is_orthogonal()||!pose.basis.get_scale().is_equal_approx(Vector3(1,1,1))||pose.basis.determinant()<=0){result["error"]="World placement must be a finite rigid transform";return result;}
- if(!s->canonical&&!s->imported.empty()){result["error"]="Cannot mix legacy source registrations with a canonical document";return result;}
+ if(!s->canonical)for(const auto&entry:s->imported)if(entry.second->map_slot<0){result["error"]="Cannot mix legacy source registrations with a canonical document";return result;}
  if(s->canonical&&!s->committed_canonical_definition.is_empty()&&s->committed_canonical_definition.get("document_id",String())!=document){result["error"]="Canonical World document identity changed";return result;}
  Array groups=frozen["groups"];Dictionary ids,owned;std::vector<Dictionary> prepared;
  Dictionary full=entity_map(frozen);if(full.size()!=Array(frozen["entities"]).size())return result;
@@ -180,13 +264,13 @@ Dictionary MjPhysicsServer3D::scene_stage_author_document(const RID&r,const Dict
   if(!object){auto added=std::make_unique<MjImported>();added->rid=handles.make_rid(0);added->canonical=true;added->document_owner=world_owner;added->group_id=id;object=added.get();s->imported[added->rid.get_id()]=std::move(added);}
   object->pose=pose;replace_dictionary(object->author_definition,value.duplicate(true));return object->rid;
  };
- for(auto&entry:s->imported)entry.second->author_definition["removed"]=true;
+ for(auto&entry:s->imported)if(entry.second->canonical)entry.second->author_definition["removed"]=true;
  Dictionary world;world["entities"]=frozen["entities"];world["owner"]=frozen.get("owner",0);world["label"]="World";world["pose"]=pose;world["initial"]=frozen.get("initial",Dictionary());world["initial_controls"]=frozen.get("initial_controls",Dictionary());world["discard_visual"]=frozen.get("discard_visual",false);
  RID document_handle=stage(world,true);for(auto&group:prepared)handles_by_group[group["group_id"]]=stage(group,false);
  s->canonical=true;s->canonical_definition=frozen;s->augmentation_prefix=frozen.get("augmentation_prefix",String("__godot_"));
  dirty(r);result["success"]=true;result["error"]="";result["document_handle"]=document_handle;result["group_handles"]=handles_by_group;result["design_revision"]=int64_t(s->design_revision);return result;
 }
-bool MjPhysicsServer3D::scene_stage_author_remove(const RID&r,const RID&id){auto*s=space(r);if(!s||!s->authoring)return false;auto it=s->imported.find(id.get_id());if(it==s->imported.end()||it->second->canonical)return false;it->second->author_definition["removed"]=true;dirty(r);return true;}
+bool MjPhysicsServer3D::scene_stage_author_remove(const RID&r,const RID&id){auto*s=space(r);if(!s||!s->authoring)return false;auto it=s->imported.find(id.get_id());if(it==s->imported.end()||it->second->canonical)return false;if(!bool(it->second->author_definition.get("removed",false))){it->second->author_definition["removed"]=true;dirty(r);}return true;}
 Dictionary MjPhysicsServer3D::scene_async_snapshot(const RID&r){
  Dictionary result;auto*s=space(r);if(!s||!s->authoring||!s->dirty||s->compile_status=="editing")return result;
  s->preparing_source=true;bool ok=rebuild(*s);s->preparing_source=false;
@@ -200,12 +284,13 @@ Dictionary MjPhysicsServer3D::scene_async_snapshot(const RID&r){
   for(auto&entry:s->imported){auto&o=*entry.second;if(!o.canonical||bool(o.author_definition.get("removed",false)))continue;
    for(auto id:o.runtime_drives.keys())if(entities.has(id)){Dictionary entity=entities[id];if(entity.get("kind",String())==String("actuator")&&same_drive(previous.get(id,Dictionary()),entity))overrides[entity["name"]]=o.runtime_drives[id];}}
   result["mode"]="canonical";result["canonical"]=s->canonical_definition;result["runtime_drives"]=overrides;
-  result["aliases"]=aliases;result["reset"]=reset;s->compile_status="compiling";return result.duplicate(true);
  }
- for(auto &entry:s->imported){auto&o=*entry.second;if(bool(o.author_definition.get("removed",false)))continue;
-  Dictionary source;source["xml"]=o.author_xml.is_empty()&&o.spec?gmj_spec_xml(o.spec):o.author_xml;source["prefix"]=String(o.prefix.c_str());source["pose"]=o.pose;source["initial"]=o.author_definition.get("initial",Dictionary());source["initial_controls"]=o.author_definition.get("initial_controls",Dictionary());source["mesh_options"]=o.author_definition.get("mesh_options",Dictionary());source["runtime_drives"]=o.runtime_drives;sources.push_back(source);migration_map(o,aliases,reset);
+ for(auto &entry:s->imported){auto&o=*entry.second;if(bool(o.author_definition.get("removed",false))||(s->canonical&&o.map_slot<0))continue;
+  const std::string prefix=s->canonical?o.map_prefix(s->augmentation_prefix):o.prefix;
+  Dictionary source;source["xml"]=o.author_xml.is_empty()&&o.spec?gmj_spec_xml(o.spec):o.author_xml;source["prefix"]=String(prefix.c_str());source["pose"]=o.pose;source["initial"]=o.author_definition.get("initial",Dictionary());source["initial_controls"]=o.author_definition.get("initial_controls",Dictionary());source["mesh_options"]=o.author_definition.get("mesh_options",Dictionary());source["runtime_drives"]=o.runtime_drives;source["map_collision"]=o.map_slot>=0;sources.push_back(source);
+  if(!s->canonical)migration_map(o,aliases,reset);
  }
- for(auto id:s->author_reset_bodies)reset[String("native_joint_")+String::num_uint64(id)]=true;
+ if(!s->canonical)for(auto id:s->author_reset_bodies)reset[String("native_joint_")+String::num_uint64(id)]=true;
  result["sources"]=sources;result["aliases"]=aliases;result["reset"]=reset;s->compile_status="compiling";return result.duplicate(true);
 }
 bool MjPhysicsServer3D::scene_submit_async(const RID&r,int64_t revision,const Dictionary&result){
@@ -243,7 +328,7 @@ void MjPhysicsServer3D::process_async_worlds(){
   auto*m=candidate->model;auto*d=candidate->data;
   using Members=std::map<mjtObj,std::map<std::string,std::string>>;
   std::map<uint64_t,Members> member_maps,local_maps;String binding_error;
-  if(s.canonical)for(auto&entry:s.imported){Dictionary definition=candidate->definitions[entry.first];if(bool(definition.get("removed",false)))continue;
+  if(s.canonical)for(auto&entry:s.imported){Dictionary definition=candidate->definitions[entry.first];if(!entry.second->canonical||bool(definition.get("removed",false)))continue;
    MjImported check;check.canonical=true;binding_error=bind_members(check,definition,m);if(!binding_error.is_empty())break;
    member_maps[entry.first]=std::move(check.members);local_maps[entry.first]=std::move(check.local_members);
   }
@@ -261,7 +346,8 @@ void MjPhysicsServer3D::process_async_worlds(){
   std::map<int,std::unique_ptr<MjBody>> query_owners;
   // Group owners precede the document fallback; world-body geoms need no body RID.
   for(int pass=0;pass<2;++pass)for(auto&o:s.imported){auto&object=*o.second;if(object.document_owner!=(pass==1))continue;Dictionary definition=candidate->definitions[o.first];if(bool(definition.get("removed",false)))continue;
-   int local=0;for(int g=0;g<m->ngeom;++g){const char*name=mj_id2name(m,mjOBJ_GEOM,g);bool member=object.canonical?name&&member_maps[o.first][mjOBJ_GEOM].count(name):name&&std::string(name).rfind(object.prefix,0)==0;
+   const std::string prefix=s.canonical&&object.map_slot>=0?object.map_prefix(candidate->augmentation_prefix):object.prefix;
+   int local=0;for(int g=0;g<m->ngeom;++g){const char*name=mj_id2name(m,mjOBJ_GEOM,g);bool member=object.canonical?name&&member_maps[o.first][mjOBJ_GEOM].count(name):name&&std::string(name).rfind(prefix,0)==0;
     if(!member||(object.document_owner&&mapped[g].first.is_valid()))continue;
     auto owner=std::make_unique<MjBody>();owner->rid=object.rid;owner->space=s.rid;owner->object_id=object.canonical?uint64_t(int64_t(definition.get("owner",0))):object.query_object_id;owner->layer=uint32_t(m->geom_contype[g]);owner->mj_body=m->geom_bodyid[g];owner->ray_pickable=object.query_ray_pickable;mapped[g]={owner->rid,local++};query_owners[g]=std::move(owner);}}
   // Repair checkpoint names and reset changed coordinate systems, so later Reset
@@ -282,6 +368,7 @@ void MjPhysicsServer3D::process_async_worlds(){
    Dictionary before=o.committed_definition.duplicate(true),after=definition.duplicate(true);
    if(o.canonical){replace_dictionary(before,control_definition(before));replace_dictionary(after,control_definition(after));Dictionary previous=entity_map(o.committed_definition),now=entity_map(definition);for(auto id:o.runtime_drives.keys())if(!same_drive(previous.get(id,Dictionary()),now.get(id,Dictionary())))o.runtime_drives.erase(id);o.members=std::move(member_maps[it->first]);o.local_members=std::move(local_maps[it->first]);o.query_object_id=uint64_t(int64_t(definition.get("owner",0)));o.label=definition.get("label",String("World"));}
    if(o.has_committed_pose&&(before!=after||o.committed_pose!=o.pose))++o.property_revision;
+   if(s.canonical&&o.map_slot>=0)o.prefix=o.map_prefix(candidate->augmentation_prefix);
    replace_dictionary(o.committed_definition,definition.duplicate(true));o.committed_pose=o.pose;o.has_committed_pose=true;++it;}}
   if(s.canonical){replace_dictionary(s.committed_canonical_definition,candidate->canonical_definition.duplicate(true));s.committed_augmentation_prefix=candidate->augmentation_prefix;}
   refresh_actuator_bindings(s);

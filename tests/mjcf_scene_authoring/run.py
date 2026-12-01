@@ -392,7 +392,8 @@ def main():
     if args.native_seed:
         for relative in ("bin", "native_view/bin"):
             destination = project / "addons/godot_mujoco" / relative
-            shutil.rmtree(destination)
+            if destination.exists():
+                shutil.rmtree(destination)
             shutil.copytree(args.native_seed.resolve() / relative, destination, symlinks=True)
         native_seed_hashes = {str(path.relative_to(args.native_seed.resolve())):digest(path)
                               for path in args.native_seed.resolve().rglob("*") if path.is_file()}
@@ -475,6 +476,9 @@ def main():
         if any(digest(project / path) != expected for path, expected in original_fixture_hashes.items()):
             raise RuntimeError("Authoring tests changed original fixture XML or asset bytes")
         g1_identity = json.loads((out / "g1-source-identity.json").read_text())
+        if (digest(project / "G1Source.tres") != g1_identity["extracted_source_sha256"]
+                or digest(Path(g1_identity["original_scene"])) != g1_identity["original_scene_sha256"]):
+            raise RuntimeError("Authoring tests changed the maintained G1 World source during the run")
         for uri, expected in g1_identity["dependencies"].items():
             if digest(project / uri.removeprefix("res://")) != expected:
                 raise RuntimeError("Authoring tests changed staged original G1 dependency bytes: " + uri)

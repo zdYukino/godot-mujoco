@@ -43,16 +43,13 @@ correct completed native build. Every `--out` must be fresh/empty.
 
 `--prepare-only` freezes inputs without starting an engine. The test driver and
 desktop helper are copied into the immutable run folder before use. Original
-addon bytes are checked unchanged; newly generated script UIDs and SVG import
-metadata are recorded separately. A cold import-only placeholder scene is
-replaced by the actual validated fixture before any runtime/GUI test.
+addon bytes are checked unchanged. Reports record Godot-generated script and
+extension UIDs and SVG import metadata. The runner replaces the cold import
+placeholder scene with the validated fixture before any runtime or GUI test.
 
-The generic graphical fixture starts its editor with the default physics
-provider because the minimal native provider does not implement editor class
-probing. Before ordinary F5, the driver restores only the isolated project's
-on-disk MuJoCo setting; it verifies the running editor did not reload its
-provider and the spawned game publishes actual native MuJoCo bindings. The
-original G1 configuration is untouched. The runtime observer writes no controls;
+The graphical fixture selects MuJoCo in its project configuration for both the
+editor and the game. The driver verifies the editor's native provider and the
+game's native bindings after ordinary F5. The runtime observer writes no controls;
 live values must pass through the production Inspector/debugger/native route.
 
 Successful keyframe load remains unavailable in the current shared composer;

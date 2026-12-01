@@ -78,6 +78,8 @@ var publish_at := 0
 var trace_state := {}
 var _canonical_runtime := CanonicalRuntime.new()
 var _canonical_pending := {}
+var _canonical_map_nodes := {}
+var _canonical_map_error := ""
 var canonical_document_rid := RID()
 
 func _enter_tree() -> void:
@@ -93,6 +95,7 @@ func _enter_tree() -> void:
 	manual_resume_required = false
 	queued_design_revision = -1
 	views_pending = false
+	_canonical_map_error = ""
 	if ProjectSettings.get_setting("physics/3d/run_on_separate_thread", false):
 		last_error = "MjRuntimeWorld currently requires the default main-thread physics mode"
 		push_error(last_error)
@@ -126,7 +129,7 @@ func _ready() -> void:
 		add_child(author_compiler, false, Node.INTERNAL_MODE_BACK)
 		author_compiler.completed.connect(author_world_compiled)
 		source_layout = Layout.capture(self)
-		if canonical_authoring and not _stage_canonical_layout(source_layout, world_design): return
+		if canonical_authoring and not _stage_canonical_layout(source_layout, world_design) and _canonical_map_error.is_empty(): return
 		AuthorBridge.attach(self)
 		# Explicit project choices override legacy per-scene experimental flags.
 		native_view_experimental = RenderSettings.requested(native_view_experimental)
@@ -141,6 +144,9 @@ func _exit_tree() -> void:
 	if canonical_authoring:
 		for node in _canonical_pending.get("created", []):
 			if is_instance_valid(node) and not node.get_parent(): node.free()
+		for node in _canonical_map_nodes.values():
+			if is_instance_valid(node) and not node.get_parent(): node.free()
+		_canonical_map_nodes.clear()
 		_canonical_pending = {}; canonical_document_rid = RID()
 		if _document_controller: _document_controller.shutdown()
 		if _scene_asset_operation: _scene_asset_operation.shutdown()
@@ -252,6 +258,10 @@ func _physics_process(_delta: float) -> void:
 func poll_author_world() -> void:
 	if not ready_for_models or not author_compiler: return
 	var state := info()
+	if not _canonical_map_error.is_empty():
+		# An unrelated native dirty signal must not queue the rejected layout.
+		if state.get("compile_status") != "failed": PhysicsServer3D.call("scene_async_error", space, _canonical_map_error)
+		return
 	if preload("author_trace.gd").enabled():
 		var observed={"status":state.get("compile_status"),"revision":state.get("design_revision"),"committed":state.get("committed_design_revision"),"views_pending":views_pending,"queued":queued_design_revision,"busy":author_compiler.busy()}
 		if observed!=trace_state:
@@ -392,12 +402,14 @@ func all_author_visuals_ready() -> bool:
 
 func apply_physical_layout(values: Array) -> void:
 	var previous := {}
-	for value in source_layout.get("physical", []): previous[value.path] = value
+	for value in source_layout.get("physical", []):
+		if not canonical_authoring or value.kind != "map": previous[value.path] = value
 	var keep := {}
 	for value in values:
+		if canonical_authoring and value.kind == "map": continue
 		keep[value.path] = true
-		if previous.get(value.path, {}) == value: continue
 		var node := get_node_or_null(value.path)
+		if previous.get(value.path, {}) == value and (value.kind != "map" or not retiring_nodes.has(node)): continue
 		if not node:
 			var parent := get_node_or_null(str(value.path).get_base_dir())
 			if not parent: parent = self
@@ -422,6 +434,7 @@ func apply_physical_layout(values: Array) -> void:
 			node.request_apply()
 			node.remove_meta("mujoco_editor_staging")
 		elif value.kind == "map":
+			retiring_nodes.erase(node)
 			node.native_collisions = value.collisions
 			node.global_transform = value.pose
 			node.set_meta("mujoco_editor_staging",true)
@@ -443,6 +456,7 @@ func apply_physical_layout(values: Array) -> void:
 		if node and not retiring_nodes.has(node):
 			if node is PhysicsBody3D: PhysicsServer3D.body_set_space(node.get_rid(), RID())
 			elif node is Area3D: PhysicsServer3D.area_set_space(node.get_rid(), RID())
+			elif previous[path].kind == "map" and node.has_method("stage_author_collisions"): node.stage_author_collisions([])
 			retiring_nodes.append(node)
 
 func _get_property_list() -> Array[Dictionary]:
@@ -506,7 +520,53 @@ func _restore_canonical_preview(candidate: Resource, payload: Dictionary) -> voi
 	candidate.validated_revision = candidate.revision
 	candidate.validated_context = Collision.signature(Collision.context(null, candidate))
 
+func _preflight_canonical_maps(physical: Variant, proposals: Dictionary) -> String:
+	if not physical is Array: return "Invalid canonical physical layout"
+	for value in physical:
+		if not value is Dictionary: return "Invalid canonical physical entry"
+		if value.get("kind") != "map": continue
+		var path: Variant = value.get("path")
+		if not path is String or path.is_empty() or proposals.has(path): return "Invalid or duplicate canonical map path"
+		var existing := get_node_or_null(path)
+		if existing and (not existing is Node3D or not existing.has_method("stage_author_collisions")):
+			return "Invalid canonical map owner at " + path
+		if not PhysicsServer3D.has_method("scene_validate_map_collisions"):
+			return "Select the current MuJoCo physics extension to run canonical map collisions"
+		var error: String = PhysicsServer3D.call("scene_validate_map_collisions", value.get("pose"), value.get("collisions"))
+		if not error.is_empty(): return path + ": " + error
+		proposals[path] = value
+	return ""
+
+func _stage_canonical_maps(proposals: Dictionary, rids: Dictionary) -> String:
+	for path in proposals:
+		var value: Dictionary = proposals[path]
+		var node: Node3D = _canonical_map_nodes.get(path)
+		if not is_instance_valid(node): node = get_node_or_null(path)
+		if not is_instance_valid(node):
+			node = load("res://addons/godot_mujoco/map/map_root.gd").new()
+			node.name = path.get_file()
+		_canonical_map_nodes[path] = node
+		var result: Dictionary = PhysicsServer3D.call("scene_stage_map_collisions", space, node.get_instance_id(), value.pose, value.collisions)
+		if not result.success: return path + ": " + result.error
+		rids[path] = result.rids
+	for path in _canonical_map_nodes:
+		if proposals.has(path): continue
+		var node: Node = _canonical_map_nodes[path]
+		if not is_instance_valid(node): continue
+		var result: Dictionary = PhysicsServer3D.call("scene_stage_map_collisions", space, node.get_instance_id(), Transform3D.IDENTITY, [])
+		if not result.success: return path + ": " + result.error
+	return ""
+
+func _fail_canonical_maps(error: String) -> bool:
+	_canonical_map_error = error
+	last_error = error
+	PhysicsServer3D.call("scene_async_error", space, error)
+	return false
+
 func _stage_canonical_layout(layout: Dictionary, candidate: Resource) -> bool:
+	var maps := {}
+	var map_error := _preflight_canonical_maps(layout.get("physical", []), maps)
+	if not map_error.is_empty(): return _fail_canonical_maps(map_error)
 	var existing := {}
 	for node in author_group_views(): existing[node.group_id] = node
 	var views := {}
@@ -544,16 +604,50 @@ func _stage_canonical_layout(layout: Dictionary, candidate: Resource) -> bool:
 		PhysicsServer3D.call("scene_async_error", space, last_error)
 		for node in created: node.free()
 		return false
+	var map_rids := {}
+	map_error = _stage_canonical_maps(maps, map_rids)
+	if not map_error.is_empty():
+		for node in created: node.free()
+		return _fail_canonical_maps(map_error)
+	_canonical_map_error = ""
 	# Retire only unpublished views from an obsolete candidate. Committed Models
 	# retain their handles, source resource and bindings until native publication.
 	for old in _canonical_pending.get("created", []):
 		if is_instance_valid(old) and not created.has(old) and not old.is_inside_tree(): old.free()
-	_canonical_pending = {"design":candidate, "views":views, "created":created, "layout":layout.duplicate(true), "handles":staged.group_handles, "document_handle":staged.document_handle, "pose":pose}
+	_canonical_pending = {"design":candidate, "views":views, "created":created, "layout":layout.duplicate(true), "handles":staged.group_handles, "document_handle":staged.document_handle, "pose":pose, "map_rids":map_rids}
 	views_pending = true
 	return true
 
+func _commit_canonical_physical_views(physical: Array, poses: Dictionary, rids: Dictionary) -> void:
+	for value in physical:
+		if value.kind != "map":
+			if poses.has(value.path):
+				var existing := get_node_or_null(value.path)
+				if existing is Node3D: existing.global_transform = poses[value.path]
+			continue
+		var node: Node3D = _canonical_map_nodes[value.path]
+		if not is_instance_valid(node): continue
+		if not node.get_parent():
+			var parent := get_node_or_null(value.path.get_base_dir())
+			(parent if parent else self).add_child(node)
+		node.global_transform = value.pose
+		node.native_collisions.assign(value.collisions)
+		node.native_rids.assign(rids[value.path])
+		node.last_error = ""
+	for path in _canonical_map_nodes.keys():
+		if rids.has(path): continue
+		var node: Node = _canonical_map_nodes[path]
+		_canonical_map_nodes.erase(path)
+		if is_instance_valid(node):
+			node.native_rids.clear()
+			node.queue_free()
+
 func _commit_canonical_views() -> void:
-	if _canonical_pending.is_empty(): return
+	if _canonical_pending.is_empty():
+		# Applying accepted poses can queue a second native rebuild for static
+		# descendants. Its ready state still needs to finish the rendering phase.
+		if info().get("compile_status") == "ready": PhysicsServer3D.call("scene_pause_for_author", space, false)
+		return
 	var accepted := _canonical_pending
 	_canonical_pending = {}
 	var previous := author_group_views()
@@ -561,7 +655,7 @@ func _commit_canonical_views() -> void:
 	world_design = accepted.design
 	var physical_poses := {}
 	for value in accepted.layout.get("physical", []):
-		if value.kind == "shape": continue
+		if value.kind in ["shape", "map"]: continue
 		var node := get_node_or_null(value.path)
 		if node is Node3D: physical_poses[value.path] = node.global_transform
 	global_transform = accepted.pose
@@ -582,10 +676,9 @@ func _commit_canonical_views() -> void:
 	refresh_author_groups()
 	ensure_author_scene(false)
 	# Physical layout uses PhysicsServer-global coordinates. Moving World must
-	# not multiply those already captured global poses a second time.
-	for path in physical_poses:
-		var node := get_node_or_null(path)
-		if node is Node3D: node.global_transform = physical_poses[path]
+	# not multiply those already captured global poses a second time. Apply parents
+	# before their children, including ordinary physics nodes under a moved map.
+	_commit_canonical_physical_views(accepted.layout.get("physical", []), physical_poses, accepted.map_rids)
 	source_layout = accepted.layout
 	PhysicsServer3D.call("scene_pause_for_author", space, false)
 

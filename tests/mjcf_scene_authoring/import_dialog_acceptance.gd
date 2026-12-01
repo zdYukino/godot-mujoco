@@ -44,6 +44,12 @@ func run(editor_plugin: EditorPlugin) -> void:
 	dialog.cancelled.connect(func(): cancelled.append(true))
 	dialog.present(operation)
 	await plugin.get_tree().process_frame
+	if DisplayServer.get_name() != "headless":
+		var work_area := DisplayServer.screen_get_usable_rect(dialog.current_screen)
+		if dialog.is_embedded():
+			work_area = Rect2i(dialog.get_parent().get_viewport().get_visible_rect())
+		var window_rect := Rect2i(dialog.get_position_with_decorations(), dialog.get_size_with_decorations())
+		check(work_area.encloses(window_rect), "the comparison opens inside the available window area")
 	var feedback: Label = dialog.find_child("ImportConflictFeedback", true, false)
 	check(dialog.name == "MjcfImportConflicts" and dialog.get_ok_button().name == "ApplyImportChoices"
 		and dialog.get_cancel_button().name == "CancelImportChoices", "the real comparison dialog has stable selectable controls")
@@ -76,9 +82,18 @@ func run(editor_plugin: EditorPlugin) -> void:
 	check(dialog.busy and dialog.get_ok_button().disabled, "submitted dialog blocks duplicate approval during full candidate validation")
 	dialog.confirmed.emit()
 	check(submitted.size() == 1, "a validation wait cannot submit the operation twice")
-	dialog.set_validation_error("Native candidate rejected for this operation")
-	check(not dialog.busy and is_instance_valid(feedback) and feedback.text.contains("Native candidate rejected"),
-		"native refusal leaves explicit choices available with visible error feedback")
+	var dialog_size: Vector2i = dialog.size
+	var rejection := "Native candidate rejected for this operation" + "\nAdditional diagnostic detail.".repeat(48)
+	dialog.set_validation_error(rejection)
+	await plugin.get_tree().process_frame
+	await plugin.get_tree().process_frame
+	check(not dialog.busy and is_instance_valid(feedback) and feedback.text == rejection,
+		"native refusal leaves explicit choices available with complete error feedback")
+	if DisplayServer.get_name() != "headless":
+		var feedback_scroll := feedback.get_parent() as ScrollContainer if is_instance_valid(feedback) else null
+		check(dialog.size == dialog_size and feedback_scroll != null
+			and feedback_scroll.get_v_scroll_bar().max_value > feedback_scroll.get_v_scroll_bar().page,
+			"long validation feedback scrolls without enlarging the comparison")
 	clear(dialog, "asset/skybox/@file", false)
 	check(dialog.get_ok_button().disabled and dialog.amendments_snapshot().is_empty(),
 		"reselecting the retained field exposes its original semantic mode error again")

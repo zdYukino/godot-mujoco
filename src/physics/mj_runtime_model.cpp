@@ -168,12 +168,19 @@ bool MjPhysicsServer3D::scene_set_actuator(const RID&r,const RID&id,const String
 bool MjPhysicsServer3D::scene_set_query_owner(const RID&r,const RID&id,uint64_t object_id,bool pickable){
  auto*s=space(r);if(!s||pending_free.count(id.get_id()))return false;
  auto it=s->imported.find(id.get_id());if(it==s->imported.end())return false;
+ if(it->second->map_slot>=0&&it->second->query_object_id!=object_id)return false;
  if(object_id&&!ObjectDB::get_instance(object_id))return false;
  it->second->query_object_id=object_id;it->second->query_ray_pickable=pickable;
  for(auto&e:s->imported_query_owners)if(e.second->rid==id){e.second->object_id=object_id;e.second->ray_pickable=pickable;}
  return true;
 }
-bool MjPhysicsServer3D::scene_release_model(const RID&r,const RID&id){auto*s=space(r);if(!s||!s->imported.count(id.get_id()))return false;if(flushing){pending_free.insert(id.get_id());return true;}bool paused=s->paused;s->paused=true;bool ok=scene_remove(r,id);s->paused=paused;return ok;}
+bool MjPhysicsServer3D::scene_release_model(const RID&r,const RID&id){
+ auto*s=space(r);if(!s)return false;
+ auto found=s->imported.find(id.get_id());if(found==s->imported.end())return false;
+ if(flushing){pending_free.insert(id.get_id());return true;}
+ if(found->second->map_slot>=0)return scene_stage_author_remove(r,id);
+ bool paused=s->paused;s->paused=true;bool ok=scene_remove(r,id);s->paused=paused;return ok;
+}
 int64_t MjPhysicsServer3D::scene_request_control_commit(const RID&r,const RID&id,const Dictionary&p,int64_t revision){
  std::lock_guard<std::mutex> lock(requests_mutex);
  if(control_commits.size()>=64||control_results.size()>=256||revision<0)return 0;

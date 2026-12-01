@@ -354,8 +354,18 @@ func run() -> void:
 	await raw_notifications()
 	await builder_stale_publication()
 	var savable: Resource = Author.from_xml('<mujoco><worldbody><geom name="box" type="box" size=".1 .2 .3"/></worldbody></mujoco>').design
-	check(await preload("res://addons/godot_mujoco/model/scene_builder.gd").save(savable, "res://artifact-builder.tscn") == OK, "SceneBuilder prepare_tree actually compiles a stale design and saves")
-	check(not savable.editor_artifact_stamp.is_empty() and Artifact.candidate_reason(savable.author_snapshot(), Collision.context(null,savable), Artifact.payload(savable), savable.editor_artifact_stamp).is_empty(), "compiled builder replay preserves the producer's portable stamp")
+	var input_source: Dictionary = savable.author_snapshot()
+	var builder_path := "res://artifact-builder.tscn"
+	check(await preload("res://addons/godot_mujoco/model/scene_builder.gd").save(savable, builder_path) == OK, "SceneBuilder prepare_tree actually compiles a stale design and saves")
+	var saved_scene := ResourceLoader.load(builder_path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	var saved_world := saved_scene.instantiate() as MjRuntimeWorld
+	var saved_design := saved_world.world_design
+	check(saved_world.canonical_authoring and saved_design.document_id != savable.document_id
+		and not saved_design.editor_artifact_stamp.is_empty()
+		and Artifact.candidate_reason(saved_design.author_snapshot(), saved_world.compilation_context(), Artifact.payload(saved_design), saved_design.editor_artifact_stamp).is_empty()
+		and savable.matches_author_snapshot(input_source) and savable.editor_artifact_stamp.is_empty(),
+		"saved canonical World retains the qualified portable stamp and leaves input unchanged")
+	saved_world.free()
 	# Earlier cases deliberately replace/remove and regenerate shared generated
 	# files. Their byte hashes may change even when the repaired data is equal.
 	# Publish the separate portable/reopen fixture only after those mutations.

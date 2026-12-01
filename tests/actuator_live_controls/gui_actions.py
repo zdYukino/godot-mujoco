@@ -116,11 +116,13 @@ def main():
 
     def select_model(label):
         row([label, "Actuators"])
-        inspector = next((c for c in state()["controls"] if c.get("text") in ("Inspector", "检查器")), None)
-        if inspector:
-            click(inspector["rect"])
         wait(lambda s: len(s.get("forms", [])) == 1 and any(c["model"] == label and c["path"] in s["selected"] for c in s["collections"]),
              "one selected collection owns the live details: " + label)
+        if not form()["controls"]["actuator_list"]["visible"]:
+            inspector = next(c for c in state()["controls"] if c.get("text") in ("Inspector", "检查器"))
+            click(inspector["rect"])
+        wait(lambda s: len(s.get("forms", [])) == 1 and form(s)["controls"]["actuator_list"]["visible"],
+             "the selected model's actuator list is visible in the Inspector: " + label)
         source = next(m for m in state()["models"] if m["name"] == label)
         identity = next(r["id"] for r in source["actuators"] if r["attrs"].get("name") == "motor_h")
         select(identity)
@@ -146,15 +148,16 @@ def main():
         wait(lambda s: bool(live(s)["controls"][which]["visible"]), "live control is visible")
         return live()["controls"][which]
 
-    def text(value, submit=True):
+    def text(value):
         item = control("value_edit")
         click(item["rect"])
+        wait(lambda s: live(s)["controls"]["value_edit"]["focus"], "ordinary click focuses the live value editor", 10)
         key("a", ctrl=True)
         key("BackSpace")
         for character in value:
             key({".": "period", "-": "minus"}.get(character, character))
-        if submit:
-            key("Return")
+        wait(lambda s: live(s)["controls"]["value_edit"]["text"] == value, "ordinary keys enter the exact live value draft", 10)
+        key("Return")
 
     def actual_control(model, label="motor_h"):
         return next(m for m in game()["models"] if m["name"] == model)["state"]["controls"][label]
@@ -174,13 +177,13 @@ def main():
                     and len(value.get("models", [])) == 2 and all(m["binding"].get("ready") for m in value["models"]))
 
     def auxiliary(operation, count=1):
-        token = time.monotonic_ns()
+        token = str(time.monotonic_ns())
         packet = {"sequence": token, "operation": operation, "count": count}
         path = args.out / "game/game-request.tmp"
         path.write_text(json.dumps(packet))
         path.replace(path.with_name("game-request.json"))
-        wait(lambda s: str(token) in game().get("commands", {}), "auxiliary simulation command completes " + operation)
-        result = game()["commands"][str(token)]
+        wait(lambda s: token in game().get("commands", {}), "auxiliary simulation command completes " + operation)
+        result = game()["commands"][token]
         check(result.get("success"), "actual simulation " + operation + " success")
         return result
 
@@ -189,12 +192,10 @@ def main():
         check(not live()["controls"]["value_edit"]["editable"] and live()["confirmed_value"] is None, "stopped Inspector retains design editing with no live value")
         initial = fingerprint()
         editor_provider = (state()["editor_physics_setting"], state()["editor_checked_native_api"])
-        config = args.project / "project.godot"
-        content = config.read_text()
-        if '3d/physics_engine="MuJoCo"' not in content:
-            config.write_text(content.replace("[physics]", '[physics]\n3d/physics_engine="MuJoCo"'))
-        evidence["on_disk_runtime_config"] = config.read_text()
         evidence["editor_provider_at_start"] = editor_provider
+        check(editor_provider == ("MuJoCo", True), "real editor starts with the selected native MuJoCo provider")
+        evidence["on_disk_runtime_config"] = (args.project / "project.godot").read_text()
+        check('3d/physics_engine="MuJoCo"' in evidence["on_disk_runtime_config"], "on-disk project selects MuJoCo for ordinary F5")
         key("F5")
         wait(game_ready, "ordinary F5 starts the actual MuJoCo game and production debugger handshake", 90)
         wait(lambda s: len(s["runtime_targets"]) == 2 and live(s)["controls"]["value_edit"]["editable"] and live(s)["confirmed_value"] is not None,
@@ -203,8 +204,6 @@ def main():
         evidence["first_run_pid"] = first_pid
         check(all(m["binding"]["identity"]["space_id"] > 0 and m["binding"]["identity"]["object_id"] > 0 for m in game()["models"]),
               "spawned game advertises actual committed MuJoCo native bindings")
-        check((state()["editor_physics_setting"], state()["editor_checked_native_api"]) == editor_provider,
-              "running editor kept its loaded provider after isolated on-disk runtime config restoration")
         check(abs(actual_control("First") - .1) <= 1e-12 and abs(actual_control("Second") - .1) <= 1e-12, "both actual instances begin from saved initial control")
         slider = control("control_slider")
         check(slider["visible"] and slider["min"] == -1 and slider["max"] == 1, "native confirmed control limits expose the bounded slider")

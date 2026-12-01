@@ -59,7 +59,11 @@ struct MjImported {
  Transform3D committed_pose; bool has_committed_pose=false;
  std::string prefix;
  bool canonical=false, document_owner=false;
+ int map_slot=-1;
  String group_id;
+ std::string map_prefix(const String &augmentation_prefix) const {
+  return std::string(augmentation_prefix.utf8().get_data())+"map_"+std::to_string(rid.get_id())+"_";
+ }
  // Published with the model. Pending source names never address the old model.
  std::map<mjtObj,std::map<std::string,std::string>> members, local_members;
  bool owns(mjtObj kind,const char *name) const {
@@ -152,6 +156,7 @@ Vector3 mj_to_godot(const Vector3 &v);
 Vector3 godot_to_mj(const Vector3 &v);
 Basis mj_to_godot(const Basis &b);
 Basis godot_to_mj(const Basis &b);
+void place_mj_free_qpos(mjtNum *qpos, const Transform3D &pose);
 void mj_unsupported(const char *feature);
 Dictionary gmj_actuator_source(const Variant &value, const String &xml, String &error);
 class MjPhysicsServer3D : public PhysicsServer3DExtension {
@@ -170,6 +175,8 @@ public:
  bool scene_reset_author_body(const RID &space, const RID &body);
  void scene_close_authoring(const RID &space);
  RID scene_stage_author_model(const RID &space, const RID &object, const Dictionary &definition);
+ String scene_validate_map_collisions(const Variant &pose, const Variant &collisions) const;
+ Dictionary scene_stage_map_collisions(const RID &space, int64_t owner, const Transform3D &pose, const Array &collisions);
  Dictionary scene_stage_author_document(const RID &space, const Dictionary &definition);
  bool scene_stage_author_remove(const RID &space, const RID &object);
  Dictionary scene_async_snapshot(const RID &space);

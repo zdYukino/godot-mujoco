@@ -22,6 +22,7 @@
 #include <cstring>
 #include <sstream>
 #include <iomanip>
+#include <initializer_list>
 namespace godot {
 namespace {
 Array numbers(const mjtNum *p,int n){Array a;for(int i=0;i<n;++i)a.push_back(p[i]);return a;}
@@ -37,7 +38,17 @@ String drive_kind(const mjModel*m,int a){
  }
  return "general/non-PD";
 }
-void assign_names(mjSpec*s){for(auto t:{mjOBJ_BODY,mjOBJ_JOINT,mjOBJ_GEOM,mjOBJ_ACTUATOR,mjOBJ_TEXTURE,mjOBJ_EQUALITY,mjOBJ_TENDON,mjOBJ_SENSOR}){int i=0;for(auto*e=mjs_firstElement(s,t);e;e=mjs_nextElement(s,e),++i)if(!*mjs_getString(mjs_getName(e))){std::string n="editor_"+std::to_string(int(t))+"_"+std::to_string(i);while(mjs_findElement(s,t,n.c_str()))n+="_";mjs_setName(e,n.c_str());}}}
+void assign_names(mjSpec *spec, std::initializer_list<mjtObj> kinds={mjOBJ_BODY,mjOBJ_JOINT,mjOBJ_GEOM,mjOBJ_ACTUATOR,mjOBJ_TEXTURE,mjOBJ_EQUALITY,mjOBJ_TENDON,mjOBJ_SENSOR}){
+ for(auto kind:kinds){
+  int index=0;
+  for(auto *element=mjs_firstElement(spec,kind);element;element=mjs_nextElement(spec,element),++index){
+   if(*mjs_getString(mjs_getName(element)))continue;
+   std::string name="editor_"+std::to_string(int(kind))+"_"+std::to_string(index);
+   while(mjs_findElement(spec,kind,name.c_str()))name+="_";
+   mjs_setName(element,name.c_str());
+  }
+ }
+}
 Transform3D pose(const mjtNum*p,const mjtNum*m){Basis b;for(int r=0;r<3;++r)for(int c=0;c<3;++c)b[r][c]=m[3*r+c];return Transform3D(mj_to_godot(b),mj_to_godot(Vector3(p[0],p[1],p[2])));}
 }
 void MjEditorDocument::_bind_methods(){
@@ -121,12 +132,24 @@ bool MjEditorDocument::compose_author_world(const Dictionary &request){
  for(int i=0;i<sources.size();++i){Dictionary source=sources[i];String xml=source["xml"],prefix=source["prefix"];
   auto*child=mj_parseXMLString(xml.utf8().get_data(),nullptr,e,sizeof(e));if(!child)return fail(String::utf8(e));
   if(mjs_firstElement(child,mjOBJ_PLUGIN)){mj_deleteSpec(child);return fail("Plugins are disabled in author worlds");}
-  gmj_inherit_collision_options(child->option,c->option);
-  String conflict=gmj_option_conflict(c->option,child->option);
-  if(!conflict.is_empty()){mj_deleteSpec(child);return fail("World/model option conflict: "+conflict);}
+  const bool map_collision=source.get("map_collision",false);
+  if(canonical){
+   bool static_map=map_collision&&mjs_firstElement(child,mjOBJ_GEOM);
+   for(auto kind:{mjOBJ_JOINT,mjOBJ_ACTUATOR,mjOBJ_SENSOR,mjOBJ_TENDON,mjOBJ_EQUALITY,mjOBJ_LIGHT,mjOBJ_CAMERA})
+    if(mjs_firstElement(child,kind))static_map=false;
+   if(!static_map){mj_deleteSpec(child);return fail("Canonical World map augmentation requires static collision geometry");}
+   // A saved map carries standalone options. The host World owns runtime options.
+   child->option=c->option;
+  }else{
+   gmj_inherit_collision_options(child->option,c->option);
+   String conflict=gmj_option_conflict(c->option,child->option);
+   if(!conflict.is_empty()){mj_deleteSpec(child);return fail("World/model option conflict: "+conflict);}
+  }
   bool mocap=false;for(auto*body=mjs_firstElement(child,mjOBJ_BODY);body;body=mjs_nextElement(child,body))mocap=mocap||mjs_asBody(body)->mocap;
   if(child->nuserdata||child->nkey||mjs_firstElement(child,mjOBJ_KEY)||mocap){mj_deleteSpec(child);return fail("Shared author worlds do not support global userdata, mocap sources or keyframes; author data is preserved");}
   if(mjs_firstElement(child,mjOBJ_FLEX)||mjs_firstElement(child,mjOBJ_SKIN)){mj_deleteSpec(child);return fail("Flex and skin authoring need a dedicated node adapter; source is preserved");}
+  // Map ray and contact ownership binds by the private attachment namespace.
+  if(map_collision)assign_names(child,{mjOBJ_GEOM});
 
   String mesh_error=gmj_apply_mesh_options(child,source.get("mesh_options",Dictionary()));
   if(!mesh_error.is_empty()){mj_deleteSpec(child);return fail(mesh_error);}
@@ -146,7 +169,7 @@ bool MjEditorDocument::compose_author_world(const Dictionary &request){
   for(auto key:initial.keys()){String label=key;int j=mj_name2id(model,mjOBJ_JOINT,(prefix+label).utf8().get_data());if(j<0)continue;
    int count=model->jnt_type[j]==mjJNT_FREE?7:model->jnt_type[j]==mjJNT_BALL?4:1;auto*p=data->qpos+model->jnt_qposadr[j];
    if(!read_values(initial[key],p,count)){error="Invalid authored initial joint: "+label;return false;}
-   if(model->jnt_type[j]==mjJNT_FREE){Vector3 pos=godot_to_mj(pose.basis).xform(Vector3(p[0],p[1],p[2]))+godot_to_mj(pose.origin);Quaternion q=godot_to_mj(pose.basis).get_rotation_quaternion()*Quaternion(p[4],p[5],p[6],p[3]);for(int k=0;k<3;++k)p[k]=pos[k];p[3]=q.w;p[4]=q.x;p[5]=q.y;p[6]=q.z;}
+   if(model->jnt_type[j]==mjJNT_FREE)place_mj_free_qpos(p,pose);
   }
   Dictionary controls=source.get("initial_controls",Dictionary());for(auto key:controls.keys()){String label=key;int a=mj_name2id(model,mjOBJ_ACTUATOR,(prefix+label).utf8().get_data());double value=0;int c=a>=0?model->actuator_ctrladr[a]:-1;if(a<0||model->actuator_ctrlnum[a]!=1||c<0||c>=model->nu||!scalar(controls[key],value)||(model->actuator_ctrllimited[c]&&(value<model->actuator_ctrlrange[2*c]||value>model->actuator_ctrlrange[2*c+1]))){error="Invalid initial control";return false;}data->ctrl[c]=value;}
  }

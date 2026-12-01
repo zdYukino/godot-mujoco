@@ -5,6 +5,7 @@ const Merge = preload("res://addons/godot_mujoco/model/author_merge.gd")
 const Xml = preload("res://addons/godot_mujoco/model/author_xml.gd")
 const World = preload("res://addons/godot_mujoco/model/runtime_world.gd")
 const Layout = preload("res://addons/godot_mujoco/model/world_layout.gd")
+const MapRoot = preload("res://addons/godot_mujoco/map/map_root.gd")
 const Presets = preload("res://addons/mujoco_editor/control_presets.gd")
 var checks := 0
 var failures := []
@@ -127,7 +128,150 @@ func run() -> void:
 	world.queue_free(); await process_frame; await process_frame
 	await inherited_coordinates_and_drives()
 	await discarded_visual_bindings()
+	await invalid_initial_map_collisions()
+	await canonical_map_collisions()
+	await canonical_map_child_pose()
+	await canonical_shared_world_map()
 	finish()
+
+func map_ray(x: float, z := 0.0) -> Dictionary:
+	var ray := PhysicsRayQueryParameters3D.create(Vector3(x, 4, z), Vector3(x, -1, z))
+	return world.get_world_3d().direct_space_state.intersect_ray(ray)
+
+func invalid_initial_map_collisions() -> void:
+	world = World.new()
+	world.name = "RejectedInitialMap"
+	var design: Resource = Author.from_xml('<mujoco><worldbody/></mujoco>').design
+	check(world.configure_author_document(design).is_empty(), "configure initial map validation fixture")
+	var valid := MapRoot.new()
+	valid.name = "ValidMap"
+	valid.native_collisions.assign([{"snapshot":{"xml":'<mujoco><worldbody><geom name="map" type="sphere" size="1"/></worldbody></mujoco>'}, "pose":Transform3D.IDENTITY}])
+	var invalid := MapRoot.new()
+	invalid.name = "InvalidMap"
+	invalid.native_collisions.assign([{"snapshot":[], "pose":Transform3D.IDENTITY}])
+	world.add_child(valid)
+	world.add_child(invalid)
+	root.add_child(world)
+	for frame in 8: await process_frame
+	var info: Dictionary = world.info()
+	check(info.get("compile_status") == "failed" and str(info.get("last_error", "")).contains("InvalidMap"), "structurally invalid map rejects the initial canonical generation")
+	check(not world.author_started and not world.canonical_document_rid.is_valid() and info.objects.is_empty() and valid.native_rids.is_empty() and invalid.native_rids.is_empty(), "initial validation stages neither the document nor earlier valid map entries")
+	world.editor_connected = true
+	var corrected := Layout.capture(world)
+	corrected.physical[1].collisions = valid.native_collisions.duplicate(true)
+	corrected.physical[1].pose.origin.x = 4.0
+	world.stage_editor_layout(corrected)
+	check(await ready() and valid.native_rids.size() == 1 and invalid.native_rids.size() == 1 and world.info().objects.size() == 3, "corrected initial proposal commits both maps and the document")
+	world.queue_free(); await process_frame; await process_frame
+
+func canonical_map_collisions() -> void:
+	var design: Resource = Author.from_xml('<mujoco><option timestep=".002"/><worldbody><geom name="author_only" type="box" size=".1 .1 .1"/></worldbody></mujoco>').design
+	var map_xml := '<mujoco><option timestep=".01"/><worldbody><body name="map_body"><geom name="map_collision" type="box" size=".5 .5 .1"/><geom type="box" pos="0 -1.5 0" size=".5 .5 .1"/><geom name="editor_5_1" type="box" pos="0 1.5 0" size=".5 .5 .1"/></body></worldbody></mujoco>'
+	world = World.new()
+	world.name = "CanonicalMap"
+	world.start_paused = true
+	world.position.x = 3.0
+	check(world.configure_author_document(design).is_empty(), "configure canonical World with separate map collisions")
+	var map := MapRoot.new()
+	map.name = "Map"
+	map.position = Vector3(2, 1, 0)
+	map.native_collisions.assign([{"snapshot":{"xml":map_xml}, "pose":Transform3D(Basis.IDENTITY, Vector3(0, .25, 0))}])
+	world.add_child(map)
+	root.add_child(world)
+	if not check(await ready() and map.native_rids.size() == 1, "map registered before the canonical document reaches a single commit"):
+		world.queue_free(); await process_frame; await process_frame; return
+	var map_rid: RID = map.native_rids[0]
+	var kinds: Array = world.info().objects.map(func(item): return item.kind)
+	check(kinds.count("document") == 1 and kinds.count("map") == 1 and kinds.size() == 2, "map collisions have native ownership alongside one document")
+	check(world.info().ngeom == 4 and is_equal_approx(world.info().timestep, .002), "map adds geometry and preserves canonical World options")
+	var initial_hit := map_ray(5)
+	check(initial_hit.get("rid") == map_rid and initial_hit.collider == map and absf(initial_hit.position.y - 1.35) < .001, "map query preserves RID, owner, and combined parent and chunk placement")
+	var anonymous_hit := map_ray(5, 1.5)
+	var existing_name_hit := map_ray(5, -1.5)
+	check(anonymous_hit.get("rid") == map_rid and anonymous_hit.get("collider") == map and existing_name_hit.get("rid") == map_rid and anonymous_hit.get("shape") != existing_name_hit.get("shape"), "private names give unnamed and already named map geoms distinct query shapes")
+	check(not PhysicsServer3D.call("scene_set_query_owner", world.space, map_rid, world.get_instance_id(), true), "map query owner cannot move to another node")
+	check(PhysicsServer3D.call("scene_set_query_owner", world.space, map_rid, map.get_instance_id(), true), "map query keeps same-owner updates available")
+	check(not world.world_design.worker_xml().contains("map_collision"), "runtime map collisions stay outside maintained author XML")
+	var legacy_rid: RID = PhysicsServer3D.call("scene_stage_author_model", world.space, RID(), {"xml":map_xml})
+	check(not legacy_rid.is_valid(), "canonical World still rejects independent legacy author models")
+
+	world.editor_connected = true
+	var shifted := Layout.capture(world)
+	shifted.physical[0].pose.origin.x += 2.0
+	world.stage_editor_layout(shifted)
+	check(map.global_position.x == 5.0 and map_ray(5).get("rid") == map_rid and map_ray(7).is_empty(), "staging a map move keeps the committed node and collision")
+	var malformed := shifted.duplicate(true)
+	malformed.physical[0].pose = Transform3D(Basis.from_scale(Vector3(2, 1, 1)), Vector3(10, 1, 0))
+	var committed_revision: int = world.info().revision
+	world.stage_editor_layout(malformed)
+	world.stage_editor_layout(malformed)
+	for frame in 8: await process_frame
+	check(world.info().compile_status == "failed" and world.info().revision == committed_revision, "repeated structural rejection fences the failed generation and supersedes the pending move")
+	check(map.global_position.x == 5.0 and map.native_collisions[0].snapshot.xml == map_xml and map.native_rids == [map_rid] and map_ray(5).get("rid") == map_rid, "structural failure preserves the accepted map presentation and native query")
+	world.stage_editor_layout(shifted)
+	check(await ready() and map.global_position.x == 7.0 and map.native_rids == [map_rid] and map_ray(5).is_empty() and map_ray(7).get("rid") == map_rid, "corrected retry publishes map node and collision once and keeps its RID")
+
+	var moving_map := shifted.duplicate(true)
+	moving_map.physical[0].pose.origin.x = 9.0
+	moving_map.physical[0].collisions[0].snapshot.xml = map_xml.replace('<geom name="map_collision"', '<joint name="map_joint"/><geom name="map_collision"')
+	world.stage_editor_layout(moving_map)
+	check(await wait_for(func(): return world.info().get("compile_status") == "failed"), "map registration rejects independently articulated content")
+	check(map.global_position.x == 7.0 and map.native_collisions[0].snapshot.xml == map_xml and map_ray(7).get("rid") == map_rid and map_ray(9).is_empty() and world.info().ngeom == 4, "worker failure leaves the accepted map presentation and native World in place")
+
+	var removed := shifted.duplicate(true)
+	removed.physical = []
+	world.stage_editor_layout(removed)
+	world.stage_editor_layout(shifted)
+	check(await ready() and map.native_rids == [map_rid] and map_ray(7).get("rid") == map_rid, "superseding a pending retirement keeps the live map owner and RID")
+	world.stage_editor_layout(removed)
+	check(map_ray(7).get("rid") == map_rid, "pending map retirement leaves queries available")
+	check(await ready() and map_ray(7).is_empty() and world.info().objects.size() == 1, "committed retirement removes just the map collision")
+	check(await wait_for(func(): return world.get_node_or_null("Map") == null), "map owner is retired after its collision commits")
+	world.queue_free(); await process_frame; await process_frame
+
+func canonical_map_child_pose() -> void:
+	world = World.new()
+	world.start_paused = true
+	var design: Resource = Author.from_xml('<mujoco><worldbody/></mujoco>').design
+	check(world.configure_author_document(design).is_empty(), "configure map with an ordinary physics descendant")
+	var map := MapRoot.new()
+	map.name = "ParentMap"
+	map.native_collisions.assign([{"snapshot":{"xml":'<mujoco><worldbody><geom name="map" type="sphere" size="1"/></worldbody></mujoco>'}, "pose":Transform3D.IDENTITY}])
+	var child := StaticBody3D.new()
+	child.name = "OrdinaryChild"
+	child.position.x = 1.0
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	child.add_child(shape)
+	map.add_child(child)
+	world.add_child(map)
+	root.add_child(world)
+	if check(await ready(), "map with an ordinary descendant reaches its native commit: " + str(world.info().get("last_error", ""))):
+		world.editor_connected = true
+		var moved := Layout.capture(world)
+		moved.physical[0].pose.origin.x = 5.0
+		moved.physical[1].pose.origin.x = 6.0
+		world.stage_editor_layout(moved)
+		check(await ready() and map.global_position.x == 5.0 and child.global_position.x == 6.0 and child.position.x == 1.0, "map publication preserves the descendant's staged global physics pose")
+	world.queue_free(); await process_frame; await process_frame
+
+func canonical_shared_world_map() -> void:
+	world = World.new()
+	world.start_paused = true
+	check(world.configure_author_document().is_empty(), "configure canonical World sharing its space with a map")
+	root.add_child(world)
+	if not check(await ready(), "canonical World reaches its first commit before sibling map registration"):
+		world.queue_free(); await process_frame; return
+	var map := MapRoot.new()
+	map.position.x = 5.0
+	map.native_collisions.assign([{"snapshot":{"xml":'<mujoco><worldbody><geom name="map" type="sphere" size="1"/></worldbody></mujoco>'}, "pose":Transform3D.IDENTITY}])
+	root.add_child(map)
+	check(await ready() and map.native_rids.size() == 1 and map_ray(5).get("collider") == map and map_ray(5).get("rid") == map.native_rids[0],
+		"sibling map sharing the World3D publishes native query ownership")
+	map.queue_free()
+	await process_frame
+	check(await ready() and world.info().objects.size() == 1 and map_ray(5).is_empty(), "removing sibling map retires its collision independently of the document")
+	world.queue_free(); await process_frame; await process_frame
 
 func inherited_coordinates_and_drives() -> void:
 	var design: Resource = Author.from_xml('<mujoco><worldbody/></mujoco>').design

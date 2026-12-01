@@ -25,6 +25,8 @@ void MjPhysicsServer3D::_bind_methods(){
  ClassDB::bind_method(D_METHOD("scene_author_views_ready","space"),&MjPhysicsServer3D::scene_author_views_ready);
  ClassDB::bind_method(D_METHOD("scene_close_authoring","space"),&MjPhysicsServer3D::scene_close_authoring);
  ClassDB::bind_method(D_METHOD("scene_stage_author_model","space","object","definition"),&MjPhysicsServer3D::scene_stage_author_model);
+ ClassDB::bind_method(D_METHOD("scene_validate_map_collisions","pose","collisions"),&MjPhysicsServer3D::scene_validate_map_collisions);
+ ClassDB::bind_method(D_METHOD("scene_stage_map_collisions","space","owner","pose","collisions"),&MjPhysicsServer3D::scene_stage_map_collisions);
  ClassDB::bind_method(D_METHOD("scene_stage_author_document","space","definition"),&MjPhysicsServer3D::scene_stage_author_document);
  ClassDB::bind_method(D_METHOD("scene_stage_author_remove","space","object"),&MjPhysicsServer3D::scene_stage_author_remove);
  ClassDB::bind_method(D_METHOD("scene_async_snapshot","space"),&MjPhysicsServer3D::scene_async_snapshot);
@@ -106,6 +108,7 @@ bool MjPhysicsServer3D::scene_remove(const RID &r,const RID &id){
  auto*s=space(r);if(!s)return false;if(!s->paused||flushing){s->last_error="Pause the space before removing objects";return false;}
  auto it=s->imported.find(id.get_id());if(it==s->imported.end()){s->last_error="Unknown object RID in this space";return false;}
  if(it->second->canonical){s->last_error="Canonical source removal must be staged by its owning World";return false;}
+ if(it->second->map_slot>=0)return scene_stage_author_remove(r,id);
  auto saved=std::move(it->second);s->imported.erase(it);bool was_dirty=s->dirty;s->dirty=true;
  if(!rebuild(*s)){s->imported[id.get_id()]=std::move(saved);s->dirty=was_dirty;return false;}
  handles.free(id);return true;
@@ -116,7 +119,7 @@ Dictionary MjPhysicsServer3D::scene_info(const RID &r) const {
  GmjBenchmarkTimer benchmark_timer{gmj_benchmark_info_us};
 #endif
  Dictionary result;result["time"]=0.;result["nbody"]=0;result["ngeom"]=0;result["ncon"]=0;result["njnt"]=0;result["nu"]=0;result["warning_count"]=0;auto*s=space(r);if(!s)return result;result["authoring"]=s->authoring;result["design_pending"]=s->design_blocked;result["design_revision"]=int64_t(s->design_revision);result["committed_design_revision"]=int64_t(s->committed_design_revision);result["compile_status"]=s->compile_status;result["authored_options"]=s->authored_options;if(s->authored_options){result["options"]=gmj_options(s->options);result["authored_option_values"]=gmj_options(s->options);}result["options_source"]="authored";result["paused"]=s->paused;result["has_checkpoint"]=!s->checkpoint.is_empty();result["timestep"]=s->model?s->model->opt.timestep:0.0;result["revision"]=int64_t(s->revision);result["last_error"]=s->last_error;
- Array objects;for(auto &e:s->imported){if(e.second->canonical&&!e.second->has_committed_pose)continue;Dictionary o;o["rid"]=e.second->rid;o["label"]=e.second->label;o["prefix"]=String(e.second->prefix.c_str());o["kind"]=e.second->canonical?(e.second->document_owner?"document":"group"):"legacy";o["group_id"]=e.second->group_id;objects.push_back(o);}result["objects"]=objects;
+ Array objects;for(auto &e:s->imported){const auto&o=*e.second;if((o.canonical||o.map_slot>=0)&&!o.has_committed_pose)continue;Dictionary item;item["rid"]=o.rid;item["label"]=o.label;item["prefix"]=String(o.prefix.c_str());item["kind"]=o.canonical?(o.document_owner?"document":"group"):(o.map_slot>=0?"map":"legacy");item["group_id"]=o.group_id;objects.push_back(item);}result["objects"]=objects;
  if(!s->model)return result;auto*m=s->model;auto*d=s->data;result["runtime_options"]=gmj_options(m->opt);result["nbody"]=m->nbody;result["ngeom"]=m->ngeom;result["nlight"]=m->nlight;result["ntex"]=m->ntex;result["headlight_active"]=bool(m->vis.headlight.active);result["npair"]=m->npair;result["nexclude"]=m->nexclude;result["njnt"]=m->njnt;result["nu"]=m->nu;result["nactuator"]=m->nactuator;result["ncon"]=d->ncon;result["time"]=d->time;result["version"]=String(mj_versionString());
  int warnings=0;for(int i=0;i<mjNWARNING;++i)warnings+=d->warning[i].number;result["warning_count"]=warnings;double force_norm=0,warmstart_norm=0;for(int i=0;i<m->nv;++i){force_norm+=std::abs(d->qfrc_applied[i]);warmstart_norm+=std::abs(d->qacc_warmstart[i]);}for(int i=0;i<6*m->nbody;++i)force_norm+=std::abs(d->xfrc_applied[i]);result["applied_force_norm"]=force_norm;result["warmstart_norm"]=warmstart_norm;
  Array contacts;for(int i=0;i<d->ncon;++i){Array pair;for(int side=0;side<2;++side){int g=d->contact[i].geom[side];RID owner;if(g>=0&&g<int(s->geom_owners.size()))owner=s->geom_owners[g].first;pair.push_back(owner);}contacts.push_back(pair);}result["contacts"]=contacts;
@@ -126,7 +129,7 @@ Dictionary MjPhysicsServer3D::scene_state(const RID &r,const RID &id) const {
 #ifdef GMJ_VIEWER_BENCHMARK
  GmjBenchmarkTimer benchmark_timer{gmj_benchmark_state_us};
 #endif
- Dictionary result;auto*s=space(r);if(!s||!s->model)return result;auto it=s->imported.find(id.get_id());if(it==s->imported.end())return result;
+ Dictionary result;auto*s=space(r);if(!s||!s->model)return result;auto it=s->imported.find(id.get_id());if(it==s->imported.end()||(it->second->map_slot>=0&&!it->second->has_committed_pose))return result;
  auto&m=*s->model;auto&d=*s->data;auto &object=*it->second;result["property_revision"]=int64_t(it->second->property_revision);result["rid"]=id;result["label"]=it->second->label;
  Dictionary joints,controls,parameters,body_parameters;Array geoms;int body_count=0;
  for(int b=1;b<m.nbody;++b)if(object.owns(mjOBJ_BODY,mj_id2name(&m,mjOBJ_BODY,b))){++body_count;Dictionary props;props["mass"]=m.body_mass[b];props["gravcomp"]=m.body_gravcomp[b];props["center_of_mass"]=mj_to_godot(Vector3(d.xipos[3*b],d.xipos[3*b+1],d.xipos[3*b+2]));Basis basis;for(int row=0;row<3;++row)for(int col=0;col<3;++col)basis[row][col]=d.xmat[9*b+3*row+col];props["transform"]=Transform3D(mj_to_godot(basis),mj_to_godot(Vector3(d.xpos[3*b],d.xpos[3*b+1],d.xpos[3*b+2])));props["inertia"]=Vector3(m.body_inertia[3*b],m.body_inertia[3*b+1],m.body_inertia[3*b+2]);body_parameters[object.local_name(mjOBJ_BODY,mj_id2name(&m,mjOBJ_BODY,b))]=props;}
@@ -140,7 +143,7 @@ bool MjPhysicsServer3D::scene_set_control(const RID &r,const RID &id,const Strin
  std::string name=it->second->resolve(mjOBJ_ACTUATOR,joint+String("_position"));if(name.empty())return false;int a=mj_name2id(s->model,mjOBJ_ACTUATOR,name.c_str());if(a<0||s->model->actuator_ctrlnum[a]!=1)return false;int c=s->model->actuator_ctrladr[a];if(c<0||c>=s->model->nu||target<s->model->actuator_ctrlrange[2*c]||target>s->model->actuator_ctrlrange[2*c+1])return false;s->data->ctrl[c]=target;return true;
 }
 Array MjPhysicsServer3D::scene_geometry(const RID &r,const RID &id) const {
- Array result;auto*s=space(r);if(!s||!s->model)return result;auto it=s->imported.find(id.get_id());if(it==s->imported.end())return result;auto*m=s->model;
+ Array result;auto*s=space(r);if(!s||!s->model)return result;auto it=s->imported.find(id.get_id());if(it==s->imported.end()||(it->second->map_slot>=0&&!it->second->has_committed_pose))return result;auto*m=s->model;
  for(int g=0;g<m->ngeom;++g){const char*n=mj_id2name(m,mjOBJ_GEOM,g);if(!it->second->owns(mjOBJ_GEOM,n))continue;
   Dictionary geo;geo["name"]=String(n);geo["type"]=m->geom_type[g];geo["body_mass"]=m->body_mass[m->geom_bodyid[g]];geo["visual"]=m->geom_group[g]==1;geo["transform"]=geom_pose(s->data,g);geo["size"]=Vector3(m->geom_size[3*g],m->geom_size[3*g+2],m->geom_size[3*g+1]);geo["source_size"]=Vector3(m->geom_size[3*g],m->geom_size[3*g+1],m->geom_size[3*g+2]);geo["condim"]=m->geom_condim[g];geo["priority"]=m->geom_priority[g];geo["solmix"]=m->geom_solmix[g];geo["margin"]=m->geom_margin[g];geo["gap"]=m->geom_gap[g];geo["contype"]=m->geom_contype[g];geo["conaffinity"]=m->geom_conaffinity[g];geo["plugin"]=m->geom_plugin[g];Array friction,solref,solimp;for(int k=0;k<3;++k)friction.push_back(m->geom_friction[3*g+k]);for(int k=0;k<mjNREF;++k)solref.push_back(m->geom_solref[mjNREF*g+k]);for(int k=0;k<mjNIMP;++k)solimp.push_back(m->geom_solimp[mjNIMP*g+k]);geo["friction"]=friction;geo["solref"]=solref;geo["solimp"]=solimp;
   geo["color"]=Color(m->geom_rgba[4*g],m->geom_rgba[4*g+1],m->geom_rgba[4*g+2],m->geom_rgba[4*g+3]);

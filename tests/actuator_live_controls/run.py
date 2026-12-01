@@ -126,14 +126,6 @@ def stage(args, addon_source):
 
 def gui(args, project, env, results):
     assert args.display, "GUI requires an explicitly leased --display"
-    config = project / "project.godot"
-    runtime_config = config.read_text()
-    editor_config = runtime_config.replace('3d/physics_engine="MuJoCo"\n', "")
-    config.write_text(editor_config)
-    save(args.out / "gui-editor-environment.json", {
-        "reason": "Pinned minimal provider does not implement generic editor class probing; game retains actual MuJoCo authority",
-        "editor_config": editor_config, "runtime_config": runtime_config,
-        "runtime_config_restore": "driver restores the isolated file after editor startup and before ordinary F5; already loaded editor keeps its default physics provider"})
     prior_layout = project / ".godot/editor"
     if prior_layout.exists():
         prior_layout.rename(args.out / "gui-prior-editor-layout")
@@ -168,7 +160,6 @@ def gui(args, project, env, results):
                 except subprocess.TimeoutExpired:
                     pass
             retire(child)
-            config.write_text(runtime_config)
             results["gui"].update(exit_code=child.returncode, seconds=time.monotonic() - started,
                                   log_sha256=digest(log), status="completed" if child.returncode == 0 else "failed")
             save(args.out / "results.json", results)
@@ -271,8 +262,8 @@ def main():
     original = manifest["staged_addon_hashes"]
     assert all(final.get(key) == value for key, value in original.items()), "pre-existing frozen addon bytes changed"
     additions = {key: value for key, value in final.items() if key not in original}
-    assert all((key.endswith(".gd.uid") and (project / "addons" / key.removesuffix(".uid")).is_file())
-               or (key.endswith(".svg.import") and (project / "addons" / key.removesuffix(".import")).is_file())
+    assert all((key.endswith((".gd.uid", ".gdextension.uid")) and key.removesuffix(".uid") in original)
+               or (key.endswith(".svg.import") and key.removesuffix(".import") in original)
                for key in additions), "unexpected addon generation: " + str(additions)
     manifest["generated_uid_hashes"] = additions
     manifest["final_addon_hashes"] = final

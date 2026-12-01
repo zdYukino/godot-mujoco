@@ -229,7 +229,8 @@ def runtime_stages(args, project, env, results):
     # Graphical editor-only class probing uses the default editor physics; the
     # actual runtime must restore the task's real MuJoCo authority.
     if '3d/physics_engine="MuJoCo"' not in config.read_text():
-        config.write_text(config.read_text().replace("[physics]",'[physics]\n3d/physics_engine="MuJoCo"'))
+        shutil.copyfile(args.test_source / "project.godot", config)
+    assert '3d/physics_engine="MuJoCo"' in config.read_text(), "runtime fixture requires MuJoCo physics"
     folder = args.out / "runtime"
     command = [args.godot, "--path", str(project)]
     runtime_env = env.copy()
